@@ -162,6 +162,25 @@ const feld = (page, k) => page.inputValue('#bf-' + k);
     wahr('Start: Reiseplan gezeichnet', (await page.locator('#dayList .ort-card').count()) > 3);
     gleich('Start: alte Daten ohne Buchungen unverändert', await page.evaluate(() => [ansicht.length, appData.tage.length]), [28, 28]);
     gleich('Start: acht Dokumenten-Kacheln', await page.locator('#docTiles .doc-tile').count(), 8);
+    gleich('Reiseplan: keine Buchungen-Karte, keine leeren Tage', await page.evaluate(() => {
+      /* Die Demodaten haben keinen leeren Tag. Fuer die Pruefung wird
+         einer in der Ansicht geleert, die Daten bleiben unberuehrt. */
+      const alt = ansicht;
+      ansicht = alt.map((d, i) => i === 3 ? Object.assign({}, d, { transfers: [], programm: [], hinweise: [], konflikte: [] }) : d);
+      renderDayList();
+      const t = document.getElementById('dayList').textContent, n = document.querySelectorAll('#dayList .ort-tag').length;
+      ansicht = alt;
+      renderDayList();
+      return [!!document.getElementById('buchungenOeffnen'), /Kein Programm eingetragen/.test(t), n === alt.length - 1];
+    }), [false, false, true]);
+    await page.evaluate(() => { offeneKachel = 'boot'; renderDocPanel(); });
+    gleich('Transport: alle Abfahrten ausser Flügen, nach Datum, mit Abfahrtsort', await page.evaluate(() => {
+      const e = Array.from(document.querySelectorAll('#docPanel .transport-eintrag'));
+      const tage = transportFahrten().map(f => f.day.datum);
+      return [e.length, tage.join() === tage.slice().sort().join(), e.every(x => /Ab |Abfahrtsort fehlt/.test(x.textContent)),
+        transportFahrten().some(f => f.tr.typ === 'Flug')];
+    }), [7, true, true, false]);
+    await page.evaluate(() => { offeneKachel = null; renderDocPanel(); });
     gleich('Heute: keine Budget-Karte, keine Uhren', await page.evaluate(() => [!!document.getElementById('todayBudget'), !!document.getElementById('uhrenZeile')]), [false, false]);
     await page.evaluate(() => { localStorage.setItem('reisebegleiter_notizen', 'Taxi um 7 Uhr bestellen'); heuteNotizZeichnen(); });
     gleich('Heute: gespeicherte Notiz steht zuoberst, vor Wetter und Eingang', await page.evaluate(() => {
@@ -493,6 +512,16 @@ const feld = (page, k) => page.inputValue('#bf-' + k);
       ['993.35', "1'626.65"]);
     gleich('S6: Budget ohne «Noch offen» und ohne Aufschlüsselung', await page.evaluate(() => { const t = document.getElementById('budgetInhalt').textContent;
       return [!!document.getElementById('zwOffen'), /Nach Kategorie|Nach Land|Nach Reiseort|Pro Tag/.test(t), /Auswertung und Abschluss/.test(t)]; }), [false, false, false]);
+    /* Budget aus Kontostand: 1000 verfuegbar, 500 Reserve. Bezahlt sind
+       993.35, also Budget 2493.35. Verbleibend = 1500 - offen 340 -
+       geplant 40 = 1120, ohne Reserve 620. */
+    await page.click('#zkBudget');
+    await page.fill('#kontoVerfuegbar', '1000');
+    await page.fill('#kontoReserve', '500');
+    await page.click('#kontoSpeichern');
+    await blattZu(page);
+    gleich('S6: Budget aus Kontostand rechnet das Bezahlte dazu', await page.evaluate(() => { const a = Kern.abrechnung(appData, ausgaben, kurse); return [a.budget, a.verbleibend, appData.budget.konto.basis]; }), [2493.35, 1120, 993.35]);
+    gleich('S6: Anzeige Kontostand und ohne Reserve', [/Konto 1.000\.00 \+ Reserve 500\.00/.test(await page.textContent('#zkBudgetSub')), /ohne Reserve 620\.00/.test(await page.textContent('#zwVerbleibendSub'))], [true, true]);
     await tippeReiter(page, 'screenTools');
     await page.click('#endauswertungBtn');
     await page.waitForSelector('#sheet.auf .auswertung-karte');
@@ -511,6 +540,15 @@ const feld = (page, k) => page.inputValue('#bf-' + k);
     await page.click('#buchungOk');
     await blattZu(page);
     gleich('S6: nach dem Bezahlen gleiche Gesamtsumme, nichts doppelt', await page.evaluate(() => { const a = Kern.abrechnung(appData, ausgaben, kurse); return [a.gesamt, a.offen, a.geplant, a.bezahltBuchungen]; }), [1373.35, 20, 40, 1270]);
+    gleich('S6: Kontostand, Hotel bezahlt: Verbleibend bleibt gleich', await page.evaluate(() => Kern.abrechnung(appData, ausgaben, kurse).verbleibend), 1120);
+    /* Das Buchungsblatt gleitet noch hinaus, deshalb direkt aufrufen */
+    await page.evaluate(() => { showScreen('screenBudget'); budgetBlatt(); });
+    await page.waitForSelector('#sheet.auf #budgetFeld');
+    await page.fill('#budgetFeld', '3000');
+    await page.click('#budgetSpeichern');
+    await blattZu(page);
+    gleich('S6: Gesamtbudget von Hand hebt den Kontostand auf', await page.evaluate(() => [appData.budget.gesamt_chf, !!appData.budget.konto]), [3000, false]);
+    await page.evaluate(() => showScreen('screenTools'));
     /* CSV */
     const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#auswertungKarte .btn >> text=CSV exportieren')]);
     const csvPfad = path.join(tmp, 'kosten.csv');

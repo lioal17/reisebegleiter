@@ -222,6 +222,7 @@ const zuDatei = { tickets: [{ id: 't-flug', gruppe: 'Flüge', titel: 'Zürich �
 gleich('Zuordnen: Eintrag aus der Reisedatei, Nummer und Code im Infotext', [
   K.belegZuordnen(K.erkennen('Flug ZB 415 Abflug 20.12.2026 17:30'), 'Flug ZB 415 Abflug 20.12.2026 17:30', zuDatei).vorschlag.id,
   K.belegZuordnen(K.erkennen('Booking reference: DEMO02'), 'Booking reference: DEMO02', zuDatei).vorschlag.id], ['t-flug', 't-flug2']);
+gleich('Budget aus Kontostand', [K.budgetAusKonto(1000, 500, 993.35), K.budgetAusKonto('1000', '', 0), K.budgetAusKonto(0.1, 0.2, 0)], [2493.35, 1000, 0.3]);
 gleich('Zuordnen: Kacheln', [K.kachelVon('Einreise & Visa'), K.kachelVon('Reisepass'), K.kachelVon('Boote & Fähren'), K.kachelVon('Hotels'), K.kachelVon('xyz')], ['visa', 'pass', 'boot', 'hotel', 'rest']);
 const zPlan = { reise: { zeitzone: 'Asia/Tokyo' }, buchungen: [
   { typ: 'flug', datum: '2026-12-20', bisDatum: '2026-12-21', bisZeit: '06:10', nachTz: 'Asia/Bangkok' },

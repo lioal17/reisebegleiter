@@ -68,6 +68,28 @@ Die laufende Reise braucht keinen davon.
 `dokumente-sicherung-*.json` und `reisekosten-*.csv`. Jetzt
 ausgeschlossen.
 
+### Umbau vom 30.11.2026: Reiseplan, Transport, Budget aus Kontostand
+
+Branch `claude/friendly-davinci-8gqzjq`. Kein Pull Request ohne Auftrag.
+
+| # | Entscheid | Begruendung |
+|---|---|---|
+| 35 | **Keine Karte «Buchungen» mehr im Reiseplan.** Buchungen stehen unter Dokumente in ihrer Kachel, mit «Buchung ansehen und bearbeiten» | Wunsch Lio. Der Reiseplan ist der Plan. Die Buchungen standen ohnehin schon in den Kacheln, die Karte war doppelt |
+| 36 | **Leere Tage stehen nicht in der Ortskarte.** Leer heisst ohne Verbindung, ohne Programm, ohne Hinweis. Ein Hinweis steht mit Text da | Wunsch Lio: das Programm entsteht vor Ort. Eine Station ganz ohne Eintrag zeigt keinen Aufklapp-Pfeil |
+| 37 | **Budget aus Kontostand.** Reisekonto plus Reserve, die App rechnet das bis jetzt Bezahlte dazu. Anzeige «ohne Reserve». Gesamtbudget von Hand bleibt moeglich und hebt den Kontostand auf | Ein Kontostand direkt als Budget haette bereits Bezahltes doppelt abgezogen. Wird eine offene Buchung spaeter bezahlt, bleibt Verbleibend gleich |
+| 38 | **Transport-Kachel: alle Abfahrten ausser Fluegen nach Datum**, mit Abfahrtsort und Route. Belege ohne Verbindung darunter | Wunsch Lio: die Piers der Reihe nach. Die Orte stehen in den Transfers der Tage, nicht an den Belegen |
+
+**Voraussetzung fuer Entscheid 37:** Was noch vom Konto abgebucht wird,
+etwa Hotels, muss in der App als Buchung mit Preis und Zahlung
+«offen» stehen. Fehlt ein Preis, ist Verbleibend um diesen Betrag zu
+hoch. Ausgaben, die schon vom Konto weg sind, vor dem Eintragen des
+Kontostands erfassen, sonst zaehlen sie doppelt.
+
+Tests: Kern 116, Oberflaeche 151. Kein Ueberlauf bei 320, 360 und
+390 px auf Reiseplan, Transport, Budget und Budget-Blatt. In einem von
+vier Laeufen brach der Oberflaechentest frueh mit einem Klick-Timeout
+ab, an einer Stelle, die dieser Umbau nicht beruehrt.
+
 ---
 
 **Ab hier Verlauf.** Fuer den aktuellen Stand gilt der Abschnitt oben.
