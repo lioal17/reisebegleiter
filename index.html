@@ -1087,17 +1087,6 @@ body.foto-an .zahl-kachel { background: rgba(21, 29, 30, 0.92); } /* ohne Weichz
     <!-- Der zentrale Einstieg: Buchung, Beleg, Link oder Text
          hinzufuegen. -->
     <button class="btn planen-knopf" id="planenBtn" type="button"><span class="ic" data-icon="plus" data-size="18"></span>Reise planen</button>
-    <button class="card card-knopf" id="buchungenOeffnen" type="button" style="display: none;">
-      <div class="card-row">
-        <div class="badge-ic"><span class="ic" data-icon="ticket"></span></div>
-        <div style="flex: 1; min-width: 0; text-align: left;">
-          <div class="card-label">Buchungen</div>
-          <div class="card-title card-title-sm" id="buchungenAnzahl">–</div>
-          <div class="card-sub" id="buchungenSub"></div>
-        </div>
-        <div class="chevron ic" data-icon="chevR"></div>
-      </div>
-    </button>
     <div class="day-list" id="dayList"></div>
   </div>
 
@@ -2462,6 +2451,16 @@ var Kern = (function () {
      nirgends zwischengespeichert. Der Preis einer Buchung zaehlt aus
      der Buchung, nie zusaetzlich als Ausgabe: "bezahlt" ist ein
      Zustand, kein zweiter Eintrag. Damit kann nichts doppelt zaehlen. */
+  /* Budget aus Kontostand (Entscheid 37, 30.11.2026). Ein Kontostand
+     ist kein Reisebudget: Was schon bezahlt ist, ist vom Konto schon
+     weg. Deshalb zaehlt das bis jetzt Bezahlte zum Budget dazu. Danach
+     gilt: Verbleibend = Konten minus offene und geplante Buchungen
+     minus neue Ausgaben. Wird eine offene Buchung spaeter bezahlt,
+     aendert sich Verbleibend nicht, das Geld war schon eingeplant. */
+  function budgetAusKonto(verfuegbar, reserve, bezahltBisher) {
+    return rund2((Number(verfuegbar) || 0) + (Number(reserve) || 0) + (Number(bezahltBisher) || 0));
+  }
+
   function abrechnung(daten, ausgaben, kurse) {
     const reise = (daten && daten.reise) || {};
     const heimat = reise.heimatWaehrung || 'CHF';
@@ -2668,7 +2667,7 @@ var Kern = (function () {
     buchungMischen: buchungMischen, buchungAlsTicket: buchungAlsTicket, belegTraeger: belegTraeger, kachelVon: kachelVon, belegZuordnen: belegZuordnen,
     tagesAnsicht: tagesAnsicht, istUnterkunft: istUnterkunft,
     chfSchaetzen: chfSchaetzen, kursFuer: kursFuer, ausgabeMigrieren: ausgabeMigrieren, ausgabeNeu: ausgabeNeu,
-    buchungChf: buchungChf, abrechnung: abrechnung, auswertung: auswertung, csv: csv, csvFeld: csvFeld,
+    buchungChf: buchungChf, abrechnung: abrechnung, budgetAusKonto: budgetAusKonto, auswertung: auswertung, csv: csv, csvFeld: csvFeld,
     landInfo: landInfo, landAusZone: landAusZone
   };
 })();
@@ -3443,7 +3442,6 @@ function loadUIFromAppData() {
   renderRegeln();
   renderDokumente();
   renderNotfall();
-  buchungenZeile();
   if (typeof finanzenNeuZeichnen === 'function') finanzenNeuZeichnen();
 }
 
@@ -3611,8 +3609,25 @@ function renderDayList() {
       : esc(ersterTag.wochentag || '') + ' ' + formatDateShort(ersterTag.datum) +
         ' bis ' + esc(letzterTag.wochentag || '') + ' ' + formatDateShort(letzterTag.datum);
 
+    /* Leere Tage stehen nicht mehr in der Liste (Entscheid 36,
+       30.11.2026). Leer heisst: keine Verbindung, kein Programm, kein
+       Hinweis. Das Programm entsteht vor Ort. Die Unterkunft steht im
+       Kopf der Karte und unter Dokumente, Hotels. */
+    const zeilen = [];
+    g.tage.forEach(t => {
+      const day = t.day;
+      const punkte = [];
+      (day.transfers || []).forEach(tr => punkte.push([tr.typ, tr.zeit].filter(Boolean).join(' ') + (tr.geplant ? ' (geplant)' : '')));
+      const anzProgramm = (day.programm || []).length;
+      if (anzProgramm) punkte.push(anzProgramm + (anzProgramm === 1 ? ' Programmpunkt' : ' Programmpunkte'));
+      /* Ein Hinweis steht mit seinem Text da, nicht als Zahl. Sonst
+         sieht die Zeile so leer aus wie vorher "Kein Programm". */
+      (day.konflikte || []).concat(day.hinweise || []).forEach(h => { if (String(h || '').trim()) punkte.push(String(h).trim()); });
+      if (punkte.length) zeilen.push({ t: t, punkte: punkte });
+    });
+
     const card = document.createElement('div');
-    card.className = 'ort-card' + (istJetzt ? ' jetzt' : '') + (offeneOrte[schluessel] ? ' offen' : '');
+    card.className = 'ort-card' + (istJetzt ? ' jetzt' : '') + (offeneOrte[schluessel] && zeilen.length ? ' offen' : '');
 
     const top = document.createElement('div');
     top.className = 'ort-top';
@@ -3626,8 +3641,8 @@ function renderDayList() {
         '<div class="ort-spanne">' + spanne + '</div>' +
         (g.hotel ? '<div class="ort-hotel">' + esc(g.hotel) + '</div>' : '') +
       '</div>' +
-      '<div class="ort-chev ic">' + icon('chevR', 18) + '</div>';
-    top.addEventListener('click', () => {
+      (zeilen.length ? '<div class="ort-chev ic">' + icon('chevR', 18) + '</div>' : '');
+    if (zeilen.length) top.addEventListener('click', () => {
       offeneOrte[schluessel] = !offeneOrte[schluessel];
       card.classList.toggle('offen', offeneOrte[schluessel]);
     });
@@ -3635,16 +3650,13 @@ function renderDayList() {
 
     const box = document.createElement('div');
     box.className = 'ort-tage';
-    g.tage.forEach(t => {
+    zeilen.forEach(z => {
+      const t = z.t;
       const day = t.day;
       const istHeute = day.datum === heute;
       const zeile = document.createElement('div');
       zeile.className = 'ort-tag';
-      const punkte = [];
-      (day.transfers || []).forEach(tr => punkte.push([tr.typ, tr.zeit].filter(Boolean).join(' ') + (tr.geplant ? ' (geplant)' : '')));
-      const anzProgramm = (day.programm || []).length;
-      if (anzProgramm) punkte.push(anzProgramm + (anzProgramm === 1 ? ' Programmpunkt' : ' Programmpunkte'));
-      if (!punkte.length) punkte.push('Kein Programm eingetragen');
+      const punkte = z.punkte;
       zeile.innerHTML =
         '<div class="ort-tag-datum">' +
           '<div class="ort-tag-dow">' + esc(day.wochentag || '') + '</div>' +
@@ -4273,7 +4285,7 @@ function renderDocPanel(scrollen) {
     ? alleTickets().filter(t => ticketKat(t.gruppe) === 'hotel')
     : [];
 
-  if (!inhalt.length && !hotelTickets.length) {
+  if (!inhalt.length && !hotelTickets.length && !(kat.id === 'boot' && transportFahrten().length)) {
     const leer = document.createElement('div');
     leer.className = 'doc-leer-text';
     leer.textContent = 'Hier liegt noch nichts. Über das Plus oben kommt ein Foto, PDF oder Link dazu.';
@@ -4287,6 +4299,8 @@ function renderDocPanel(scrollen) {
       panel.appendChild(kopf2);
       hotelTickets.forEach(t => panel.appendChild(ticketEintrag(t)));
     }
+  } else if (kat.id === 'boot') {
+    transportPanel(panel, inhalt);
   } else {
     inhalt.forEach(t => panel.appendChild(ticketEintrag(t)));
   }
@@ -4296,6 +4310,93 @@ function renderDocPanel(scrollen) {
      dem Handy unter dem Bildrand. Ohne diesen Sprung sieht es aus,
      als haette der Tipp nichts bewirkt. */
   if (scrollen && panel.scrollIntoView) panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+/* ---------- Transport: alle Abfahrten der Reihe nach ----------
+   Entscheid 38, 30.11.2026. Die Kachel zeigt zuerst jede Verbindung
+   ausser Fluegen in der Reihenfolge der Reise, mit Abfahrtsort (Pier,
+   Busbahnhof) und Route. Die Abfahrtsorte stehen in den Transfers der
+   Tage, nicht an den Belegen, deshalb kommt die Liste aus der
+   Tagesansicht. Belege ohne Verbindung folgen darunter, nach Datum. */
+function istNurFlug(tr) {
+  if (tr.typId) return tr.typId === 'flug';
+  const t = String(tr.typ || '').toLowerCase();
+  return /flug|flight/.test(t) && !/boot|fähre|faehre|schiff|bus|zug|taxi|transfer|van/.test(t);
+}
+function transportFahrten() {
+  const raus = [];
+  (ansicht || []).forEach(day => {
+    (day.transfers || []).forEach(tr => {
+      if (!istNurFlug(tr)) raus.push({ day: day, tr: tr });
+    });
+  });
+  raus.sort((a, b) => (String(a.day.datum) + (a.tr.zeit || '99:99')).localeCompare(String(b.day.datum) + (b.tr.zeit || '99:99')));
+  return raus;
+}
+function transportEintrag(f, ticket) {
+  const tr = f.tr, day = f.day;
+  const ort = String(tr.ort || (ticket && ticket.ort) || '').trim();
+  const gps = tr.gps || (ticket && ticket.gps) || '';
+  const div = document.createElement('div');
+  div.className = 'doc-eintrag transport-eintrag';
+  div.innerHTML =
+    '<div class="doc-eintrag-titel">' + esc([[day.wochentag || '', formatDateShort(day.datum)].filter(Boolean).join(' '), tr.zeit, tr.typ].filter(Boolean).join(' · ')) +
+      (tr.geplant ? ' <span class="plan-marke">geplant</span>' : '') + '</div>' +
+    (tr.detail ? '<div class="doc-eintrag-zeile">' + esc(tr.detail) + '</div>' : '') +
+    '<div class="doc-eintrag-zeile">' + (ort ? 'Ab ' + esc(ort) : 'Abfahrtsort fehlt') + '</div>';
+  if (ort || gps) {
+    const route = document.createElement('button');
+    route.className = 'btn btn-inline';
+    route.type = 'button';
+    route.style.marginTop = 'var(--sp-s)';
+    route.innerHTML = icon('map', 16) + 'Route zum Abfahrtsort';
+    route.addEventListener('click', () => extern(mapsUrl({ gps: gps, adresse: ort })));
+    div.appendChild(route);
+  }
+  if (ticket) {
+    const dokus = dokListe(ticket.id);
+    if (dokus.length) { div.appendChild(dokReihe(ticket, dokus)); const n = dokNotizenEl(dokus); if (n) div.appendChild(n); }
+    else div.insertAdjacentHTML('beforeend', ticketStatusZeile(ticket));
+    const knopf = document.createElement('button');
+    knopf.className = 'btn btn-secondary btn-inline';
+    knopf.type = 'button';
+    knopf.style.marginTop = 'var(--sp-s)';
+    knopf.innerHTML = icon('plus', 16) + (dokus.length ? 'Weiteres hinzufügen' : 'Foto, PDF oder Link hinzufügen');
+    knopf.addEventListener('click', () => dokAufnehmen(ticket.id));
+    div.appendChild(knopf);
+    if (ticket.buchungId) {
+      const bearb = document.createElement('button');
+      bearb.className = 'btn btn-secondary btn-inline';
+      bearb.type = 'button';
+      bearb.style.marginTop = 'var(--sp-s)';
+      bearb.innerHTML = icon('pencil', 16) + 'Buchung ansehen und bearbeiten';
+      bearb.addEventListener('click', () => buchungBlatt({ buchung: buchungZu(ticket.buchungId) }));
+      div.appendChild(bearb);
+    }
+  }
+  return div;
+}
+function transportPanel(panel, tickets) {
+  const alle = alleTickets();
+  const fahrten = transportFahrten();
+  const verwendet = new Set();
+  fahrten.forEach(f => {
+    const ref = f.tr.ticketRef || f.tr.buchungId || '';
+    const ticket = ref ? alle.find(t => t.id === ref) || null : null;
+    if (ticket) verwendet.add(ticket.id);
+    panel.appendChild(transportEintrag(f, ticket));
+  });
+  const rest = tickets.filter(t => !verwendet.has(t.id))
+    .sort((a, b) => String(a.abDatum || '9999').localeCompare(String(b.abDatum || '9999')));
+  if (rest.length) {
+    if (fahrten.length) {
+      const kopf = document.createElement('div');
+      kopf.className = 'grp-head';
+      kopf.textContent = 'Weitere Belege';
+      panel.appendChild(kopf);
+    }
+    rest.forEach(t => panel.appendChild(ticketEintrag(t)));
+  }
 }
 
 function hotelEintrag(h) {
@@ -7828,53 +7929,9 @@ function buchungBlatt(o) {
   blattAuf(sheet);
 }
 
-/* ---------- Liste der Buchungen ---------- */
-function buchungenZeile() {
-  const knopf = document.getElementById('buchungenOeffnen');
-  if (!knopf) return;
-  const liste = (appData && appData.buchungen) || [];
-  knopf.style.display = liste.length ? '' : 'none';
-  if (!liste.length) return;
-  const geplant = liste.filter(b => b.status === 'geplant').length;
-  const storniert = liste.filter(b => b.zahlung === 'storniert').length;
-  document.getElementById('buchungenAnzahl').textContent = liste.length + (liste.length === 1 ? ' Buchung' : ' Buchungen');
-  document.getElementById('buchungenSub').textContent =
-    [geplant ? geplant + ' geplant' : '', storniert ? storniert + ' storniert' : '', 'antippen zum Ansehen und Bearbeiten'].filter(Boolean).join(' · ');
-}
-function buchungZeile(b) {
-  const info = Kern.typInfo(b.typ);
-  const t = Kern.buchungAlsTicket(b);
-  const zahl2 = Kern.ZAHLUNG.find(z => z.id === b.zahlung);
-  const zeile = document.createElement('div');
-  zeile.className = 'liste-zeile';
-  zeile.dataset.buchung = b.id;
-  zeile.innerHTML =
-    '<div class="hist-ic">' + icon(info.ic, 18) + '</div>' +
-    '<div class="hist-main">' +
-      '<div class="hist-titel">' + esc(t.titel) + (b.status === 'geplant' ? ' <span class="plan-marke">geplant</span>' : '') + '</div>' +
-      '<div class="hist-sub">' + esc([t.info, zahl2 ? zahl2.name : ''].filter(Boolean).join(' · ')) + '</div>' +
-    '</div>' +
-    (b.preis > 0 ? '<div class="hist-rechts"><div class="hist-thb">' + esc(betragText(b.preis, b.waehrung || heimat())) + '</div></div>' : '');
-  zeile.addEventListener('click', () => buchungBlatt({ buchung: b }));
-  return zeile;
-}
-function buchungenBlatt() {
-  const sheet = document.getElementById('sheet');
-  sheet.innerHTML = '';
-  const liste = ((appData && appData.buchungen) || []).slice()
-    .sort((a, b) => String(a.datum || '9999').localeCompare(String(b.datum || '9999')));
-  blattKopf(sheet, 'Buchungen', liste.length + (liste.length === 1 ? ' Buchung' : ' Buchungen') + ', nach Datum');
-  liste.forEach(b => sheet.appendChild(buchungZeile(b)));
-  const neu = document.createElement('button');
-  neu.className = 'btn';
-  neu.type = 'button';
-  neu.style.cssText = 'width:100%;margin-top:var(--sp-l);';
-  neu.innerHTML = icon('plus', 18) + 'Weitere Buchung hinzufügen';
-  neu.addEventListener('click', planenBlatt);
-  sheet.appendChild(neu);
-  blattAuf(sheet);
-}
-document.getElementById('buchungenOeffnen').addEventListener('click', buchungenBlatt);
+/* Die Karte "Buchungen" im Reiseplan ist am 30.11.2026 weggefallen
+   (Entscheid 35). Buchungen stehen unter Dokumente in ihrer Kachel,
+   mit "Buchung ansehen und bearbeiten". */
 
 /* ---------- Suche in Buchungen und Dokumenten ---------- */
 function dokSuchen() {
@@ -7944,6 +8001,27 @@ function karteMit(titel, innen) {
   return k;
 }
 
+/* Kontostand am Budget, falls so gesetzt. Fehlt er, war das Budget
+   von Hand als Gesamtbetrag gesetzt. */
+function budgetKonto() {
+  const k = appData && appData.budget && appData.budget.konto;
+  return k && typeof k.verfuegbar === 'number' ? k : null;
+}
+function budgetSubText(ab, h) {
+  if (!ab.budget) return 'antippen zum Setzen';
+  const k = budgetKonto();
+  if (!k) return h + ' · antippen zum Ändern';
+  return 'Konto ' + geld(k.verfuegbar) + (k.reserve ? ' + Reserve ' + geld(k.reserve) : '') + (k.stand ? ' · Stand ' + datumKurz(k.stand) : '');
+}
+/* "ohne Reserve" wird negativ, sobald die Reserve angegriffen wird. */
+function verbleibendSubText(ab, h) {
+  if (!ab.budget) return h;
+  const k = budgetKonto();
+  if (!k || !k.reserve) return h + ' · nach bezahlt und offen';
+  const ohne = Kern.budgetAusKonto(ab.verbleibend, -k.reserve, 0);
+  return h + ' · ohne Reserve ' + (ohne < 0 ? '−' : '') + geld(Math.abs(ohne));
+}
+
 function renderBudget() {
   const box = document.getElementById('budgetInhalt');
   if (!box || !appData) return;
@@ -7967,9 +8045,9 @@ function renderBudget() {
   const raster = document.createElement('div');
   raster.className = 'zahl-raster';
   raster.innerHTML =
-    '<div class="zahl-kachel" id="zkBudget"><div class="zahl-wort">Budget</div><div class="zahl-wert">' + (ab.budget ? geld(ab.budget) : '–') + '</div><div class="zahl-sub">' + (ab.budget ? h + ' · antippen zum Ändern' : 'antippen zum Setzen') + '</div></div>' +
+    '<div class="zahl-kachel" id="zkBudget"><div class="zahl-wort">Budget</div><div class="zahl-wert">' + (ab.budget ? geld(ab.budget) : '–') + '</div><div class="zahl-sub" id="zkBudgetSub">' + budgetSubText(ab, h) + '</div></div>' +
     '<div class="zahl-kachel"><div class="zahl-wort">' + (ab.budget ? (ab.verbleibend >= 0 ? 'Verbleibend' : 'Über Budget') : 'Gesamtkosten') + '</div><div class="zahl-wert ' + (ab.budget ? (ab.verbleibend >= 0 ? 'plus' : 'minus') : '') + '" id="zwVerbleibend">' +
-      geld(ab.budget ? Math.abs(ab.verbleibend) : ab.gesamt) + '</div><div class="zahl-sub">' + h + (ab.budget ? ' · nach bezahlt und offen' : '') + '</div></div>' +
+      geld(ab.budget ? Math.abs(ab.verbleibend) : ab.gesamt) + '</div><div class="zahl-sub" id="zwVerbleibendSub">' + verbleibendSubText(ab, h) + '</div></div>' +
     '<div class="zahl-kachel zahl-breit"><div class="zahl-wort">Bezahlt</div><div class="zahl-wert" id="zwBezahlt">' + geld(ab.tatsaechlich) + '</div><div class="zahl-sub">Buchungen ' + geld(ab.bezahltBuchungen) + ' · unterwegs ' + geld(ab.unterwegs) + '</div></div>';
   box.appendChild(raster);
   raster.querySelector('#zkBudget').addEventListener('click', budgetBlatt);
@@ -8105,19 +8183,63 @@ function auswertungKarteZeichnen() {
 function budgetBlatt() {
   const sheet = document.getElementById('sheet');
   sheet.innerHTML = '';
-  blattKopf(sheet, 'Reisebudget', 'Gesamtbetrag in ' + heimat() + ' für die ganze Reise, Flüge und Unterkünfte eingeschlossen.');
-  const feld = document.createElement('input');
-  feld.type = 'text'; feld.inputMode = 'decimal'; feld.className = 'input-field'; feld.id = 'budgetFeld';
-  feld.value = (appData.budget && appData.budget.gesamt_chf) ? String(appData.budget.gesamt_chf) : '';
-  feld.placeholder = 'z.B. 6500';
-  sheet.appendChild(feld);
+  const k = budgetKonto();
+  blattKopf(sheet, 'Reisebudget', 'Aus dem Kontostand rechnen lassen oder einen Gesamtbetrag in ' + heimat() + ' setzen.');
+
+  /* Weg 1: Kontostand. Die App rechnet das bis jetzt Bezahlte dazu. */
+  const feldMit = (label, id, wert, platzhalter) => {
+    const l = document.createElement('div');
+    l.className = 'sheet-label';
+    l.textContent = label;
+    sheet.appendChild(l);
+    const f = document.createElement('input');
+    f.type = 'text'; f.inputMode = 'decimal'; f.className = 'input-field'; f.id = id;
+    f.value = wert; f.placeholder = platzhalter;
+    sheet.appendChild(f);
+    return f;
+  };
+  const verf = feldMit('Reisekonto, jetzt verfügbar', 'kontoVerfuegbar', k ? String(k.verfuegbar) : '', 'Kontostand in ' + heimat());
+  const res = feldMit('Reserve', 'kontoReserve', k && k.reserve ? String(k.reserve) : '', 'sonst leer lassen');
+  const erkl = document.createElement('div');
+  erkl.className = 'badge-label';
+  erkl.textContent = 'Zuerst die Ausgaben erfassen, die schon vom Konto weg sind, dann den Kontostand eintragen. ' +
+    'Was noch abgebucht wird, etwa Hotels, als Buchung mit Preis und Zahlung «offen» erfassen. ' +
+    'Beim Abbuchen auf «bezahlt» setzen, der Kontostand muss dafür nicht neu eingetragen werden.';
+  sheet.appendChild(erkl);
+  const akt1 = document.createElement('div');
+  akt1.className = 'sheet-aktionen';
+  const ok1 = document.createElement('button');
+  ok1.className = 'btn'; ok1.type = 'button'; ok1.id = 'kontoSpeichern'; ok1.textContent = 'Aus Kontostand rechnen';
+  const kontoSichern = () => {
+    if (!String(verf.value).trim()) { verf.focus(); return; }
+    const vorher = appData.budget;
+    const v = zahl(verf.value), r = zahl(res.value);
+    const basis = abrechnungJetzt().tatsaechlich;
+    appData.budget = Object.assign({}, appData.budget || {}, {
+      gesamt_chf: Kern.budgetAusKonto(v, r, basis),
+      konto: { verfuegbar: v, reserve: r, basis: basis, stand: heuteLokal() }
+    });
+    if (!datenSpeichern()) { appData.budget = vorher; return; }
+    sheetSchliessen();
+    budgetZeilen();
+  };
+  ok1.addEventListener('click', kontoSichern);
+  [verf, res].forEach(f => f.addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); kontoSichern(); } }));
+  akt1.appendChild(ok1);
+  sheet.appendChild(akt1);
+
+  /* Weg 2: Gesamtbetrag von Hand, wie bisher. Hebt den Kontostand auf. */
+  const feld = feldMit('Oder Gesamtbudget, Flüge und Unterkünfte eingeschlossen', 'budgetFeld',
+    (!k && appData.budget && appData.budget.gesamt_chf) ? String(appData.budget.gesamt_chf) : '', 'z.B. 6500');
   const akt = document.createElement('div');
   akt.className = 'sheet-aktionen';
   const ok = document.createElement('button');
-  ok.className = 'btn'; ok.type = 'button'; ok.id = 'budgetSpeichern'; ok.textContent = 'Speichern';
+  ok.className = 'btn btn-secondary'; ok.type = 'button'; ok.id = 'budgetSpeichern'; ok.textContent = 'Gesamtbudget speichern';
   const sichern = () => {
     const vorher = appData.budget;
-    appData.budget = Object.assign({}, appData.budget || {}, { gesamt_chf: zahl(feld.value) });
+    const neu = Object.assign({}, appData.budget || {}, { gesamt_chf: zahl(feld.value) });
+    delete neu.konto;
+    appData.budget = neu;
     if (!datenSpeichern()) { appData.budget = vorher; return; }
     sheetSchliessen();
     budgetZeilen();
@@ -8127,7 +8249,7 @@ function budgetBlatt() {
   akt.appendChild(ok);
   sheet.appendChild(akt);
   blattAuf(sheet);
-  setTimeout(() => feld.focus(), 240);
+  setTimeout(() => verf.focus(), 240);
 }
 
 function kategorienBlatt() {
