@@ -79,6 +79,7 @@ Branch `claude/friendly-davinci-8gqzjq`. Kein Pull Request ohne Auftrag.
 | 37 | **Budget aus Kontostand.** Reisekonto plus Reserve, die App rechnet das bis jetzt Bezahlte dazu. Anzeige «ohne Reserve». Gesamtbudget von Hand bleibt moeglich und hebt den Kontostand auf | Ein Kontostand direkt als Budget haette bereits Bezahltes doppelt abgezogen. Wird eine offene Buchung spaeter bezahlt, bleibt Verbleibend gleich |
 | 38 | **Transport-Kachel: alle Abfahrten ausser Fluegen nach Datum**, mit Abfahrtsort und Route. Belege ohne Verbindung darunter | Wunsch Lio: die Piers der Reihe nach. Die Orte stehen in den Transfers der Tage, nicht an den Belegen |
 | 39 | **Reiter: Heute, Reiseplan, Dokumente, Budget, Translator, Mehr** | Entscheid Lio. Hebt Entscheid 33 auf |
+| 40 | **Flugnummer in der Tageszeile des Reiseplans**, etwa «Flug ZB 202 · 11:30» | Wunsch Lio, fuer den Check-in. Aus dem Feld Nummer der Buchung, sonst aus dem Text der Verbindung. Ohne Treffer bleibt sie weg |
 
 **Voraussetzung fuer Entscheid 37:** Was noch vom Konto abgebucht wird,
 etwa Hotels, muss in der App als Buchung mit Preis und Zahlung
@@ -86,7 +87,7 @@ etwa Hotels, muss in der App als Buchung mit Preis und Zahlung
 hoch. Ausgaben, die schon vom Konto weg sind, vor dem Eintragen des
 Kontostands erfassen, sonst zaehlen sie doppelt.
 
-Tests: Kern 116, Oberflaeche 151. Kein Ueberlauf bei 320, 360 und
+Tests: Kern 117, Oberflaeche 152. Kein Ueberlauf bei 320, 360 und
 390 px auf Reiseplan, Transport, Budget und Budget-Blatt. In einem von
 vier Laeufen brach der Oberflaechentest frueh mit einem Klick-Timeout
 ab, an einer Stelle, die dieser Umbau nicht beruehrt.

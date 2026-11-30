@@ -173,6 +173,7 @@ const feld = (page, k) => page.inputValue('#bf-' + k);
       renderDayList();
       return [!!document.getElementById('buchungenOeffnen'), /Kein Programm eingetragen/.test(t), n === alt.length - 1];
     }), [false, false, true]);
+    wahr('Reiseplan: Flugnummer in der Tageszeile', /Flug ZB 202 · 11:30/.test(await page.textContent('#dayList')));
     await page.evaluate(() => { offeneKachel = 'boot'; renderDocPanel(); });
     gleich('Transport: alle Abfahrten ausser Flügen, nach Datum, mit Abfahrtsort', await page.evaluate(() => {
       const e = Array.from(document.querySelectorAll('#docPanel .transport-eintrag'));
