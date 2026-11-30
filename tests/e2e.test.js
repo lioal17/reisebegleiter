@@ -173,6 +173,7 @@ const feld = (page, k) => page.inputValue('#bf-' + k);
       renderDayList();
       return [!!document.getElementById('buchungenOeffnen'), /Kein Programm eingetragen/.test(t), n === alt.length - 1];
     }), [false, false, true]);
+    wahr('Reiseplan: Flugnummer in der Tageszeile', /Flug ZB 202 · 11:30/.test(await page.textContent('#dayList')));
     await page.evaluate(() => { offeneKachel = 'boot'; renderDocPanel(); });
     gleich('Transport: alle Abfahrten ausser Flügen, nach Datum, mit Abfahrtsort', await page.evaluate(() => {
       const e = Array.from(document.querySelectorAll('#docPanel .transport-eintrag'));
@@ -191,7 +192,7 @@ const feld = (page, k) => page.inputValue('#bf-' + k);
     gleich('Heute: Wetter nennt den Ort', /^Wetter in /.test(await page.textContent('#wxOrt')), true);
     await page.evaluate(() => { localStorage.setItem('reisebegleiter_notizen', ''); heuteNotizZeichnen(); });
     gleich('Heute: ohne Notiz keine Notiz-Karte', await page.isVisible('#todayNotiz'), false);
-    gleich('Start: sechs Reiter in der Leiste', await page.locator('.nav .nav-btn .nav-label').allTextContents(), ['Heute', 'Reiseplan', 'Budget', 'Dokumente', 'Translator', 'Mehr']);
+    gleich('Start: sechs Reiter in der Leiste', await page.locator('.nav .nav-btn .nav-label').allTextContents(), ['Heute', 'Reiseplan', 'Dokumente', 'Budget', 'Translator', 'Mehr']);
     gleich('Leiste bei 390 px: kein Überlauf, jeder Knopf gross genug, keine Beschriftung abgeschnitten', await page.evaluate(() => {
       const nav = document.querySelector('.nav'), k = Array.from(nav.querySelectorAll('.nav-btn'));
       return [nav.scrollWidth <= nav.clientWidth, k.every(b => b.getBoundingClientRect().height >= 44 && b.getBoundingClientRect().width >= 44),

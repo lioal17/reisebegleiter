@@ -1331,13 +1331,13 @@ body.foto-an .zahl-kachel { background: rgba(21, 29, 30, 0.92); } /* ohne Weichz
       <span class="ic" data-icon="calendar"></span>
       <span class="nav-label">Reiseplan</span>
     </button>
-    <button class="nav-btn" data-screen="screenBudget">
-      <span class="ic" data-icon="wallet"></span>
-      <span class="nav-label">Budget</span>
-    </button>
     <button class="nav-btn" data-screen="screenTickets">
       <span class="ic" data-icon="doc"></span>
       <span class="nav-label">Dokumente</span>
+    </button>
+    <button class="nav-btn" data-screen="screenBudget">
+      <span class="ic" data-icon="wallet"></span>
+      <span class="nav-label">Budget</span>
     </button>
     <button class="nav-btn" data-screen="screenTranslator">
       <span class="ic" data-icon="translate"></span>
@@ -2313,7 +2313,7 @@ var Kern = (function () {
       if (ankunft && b.bisDatum && b.bisDatum !== b.datum) ankunft += ' am ' + Number(b.bisDatum.slice(8)) + '.' + Number(b.bisDatum.slice(5, 7)) + '.';
       if (ankunft && zonen) ankunft += ' Ortszeit';
       t.transfers.push({
-        typ: info.kurz, typId: b.typ, zeit: b.zeit || '', detail: [b.nummer, weg].filter(Boolean).join(' · '),
+        typ: info.kurz, typId: b.typ, nummer: b.nummer || '', zeit: b.zeit || '', detail: [b.nummer, weg].filter(Boolean).join(' · '),
         ort: [b.vonOrt, b.vonCode ? '(' + b.vonCode + ')' : ''].filter(Boolean).join(' '), gps: b.gps || '',
         ankunft: ankunft, dauer: dauerText(dauerMin(b)), terminal: b.terminal || '', gepaeck: b.gepaeck || '',
         buchung: b.referenz || '', ticketRef: b.id, buchungId: b.id, geplant: geplant(b), anbieter: b.anbieter || '',
@@ -2363,6 +2363,21 @@ var Kern = (function () {
      steht in alten Reisedaten dort, weil er die Unterkunft dieser
      Nacht ist: Transfer am selben Tag, weder Koordinaten noch Nummer.
      Eine Unterkunft aus einer Buchung ist immer eine. */
+  /* Flugnummer einer Verbindung, fuer die Zeile im Reiseplan
+     (Entscheid 40, 30.11.2026). Eine Buchung fuehrt sie im Feld
+     nummer. In der Reisedatei steckt sie im Text, etwa "ZB 202
+     Bangkok -> Chiang Mai". Gelesen wird nur bei Fluegen und nur ein
+     Muster aus zwei Zeichen Airline-Code und bis vier Ziffern. Ohne
+     Treffer bleibt die Angabe leer, geraten wird nichts. */
+  function flugNummer(tr) {
+    if (!tr) return '';
+    const flug = tr.typId ? tr.typId === 'flug' : /flug|flight/i.test(String(tr.typ || ''));
+    if (!flug) return '';
+    if (tr.nummer) return String(tr.nummer).trim();
+    const m = String(tr.detail || '').match(/\b([A-Z][A-Z0-9]|[0-9][A-Z])\s?(\d{1,4}[A-Z]?)\b/);
+    return m ? m[1] + ' ' + m[2] : '';
+  }
+
   function istUnterkunft(tag) {
     const h = (tag && tag.hotel) || {};
     if (!String(h.name || '').trim()) return false;
@@ -2665,7 +2680,7 @@ var Kern = (function () {
     dauerMin: dauerMin, dauerText: dauerText, ortszeitAlsUtc: ortszeitAlsUtc,
     erkennen: erkennen, neueId: neueId, buchungSauber: buchungSauber, buchungTitel: buchungTitel, dublette: dublette,
     buchungMischen: buchungMischen, buchungAlsTicket: buchungAlsTicket, belegTraeger: belegTraeger, kachelVon: kachelVon, belegZuordnen: belegZuordnen,
-    tagesAnsicht: tagesAnsicht, istUnterkunft: istUnterkunft,
+    tagesAnsicht: tagesAnsicht, istUnterkunft: istUnterkunft, flugNummer: flugNummer,
     chfSchaetzen: chfSchaetzen, kursFuer: kursFuer, ausgabeMigrieren: ausgabeMigrieren, ausgabeNeu: ausgabeNeu,
     buchungChf: buchungChf, abrechnung: abrechnung, budgetAusKonto: budgetAusKonto, auswertung: auswertung, csv: csv, csvFeld: csvFeld,
     landInfo: landInfo, landAusZone: landAusZone
@@ -3617,7 +3632,7 @@ function renderDayList() {
     g.tage.forEach(t => {
       const day = t.day;
       const punkte = [];
-      (day.transfers || []).forEach(tr => punkte.push([tr.typ, tr.zeit].filter(Boolean).join(' ') + (tr.geplant ? ' (geplant)' : '')));
+      (day.transfers || []).forEach(tr => punkte.push([[tr.typ, Kern.flugNummer(tr)].filter(Boolean).join(' '), tr.zeit].filter(Boolean).join(' · ') + (tr.geplant ? ' (geplant)' : '')));
       const anzProgramm = (day.programm || []).length;
       if (anzProgramm) punkte.push(anzProgramm + (anzProgramm === 1 ? ' Programmpunkt' : ' Programmpunkte'));
       /* Ein Hinweis steht mit seinem Text da, nicht als Zahl. Sonst
