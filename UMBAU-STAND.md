@@ -78,6 +78,7 @@ Branch `claude/friendly-davinci-8gqzjq`. Kein Pull Request ohne Auftrag.
 | 36 | **Leere Tage stehen nicht in der Ortskarte.** Leer heisst ohne Verbindung, ohne Programm, ohne Hinweis. Ein Hinweis steht mit Text da | Wunsch Lio: das Programm entsteht vor Ort. Eine Station ganz ohne Eintrag zeigt keinen Aufklapp-Pfeil |
 | 37 | **Budget aus Kontostand.** Reisekonto plus Reserve, die App rechnet das bis jetzt Bezahlte dazu. Anzeige «ohne Reserve». Gesamtbudget von Hand bleibt moeglich und hebt den Kontostand auf | Ein Kontostand direkt als Budget haette bereits Bezahltes doppelt abgezogen. Wird eine offene Buchung spaeter bezahlt, bleibt Verbleibend gleich |
 | 38 | **Transport-Kachel: alle Abfahrten ausser Fluegen nach Datum**, mit Abfahrtsort und Route. Belege ohne Verbindung darunter | Wunsch Lio: die Piers der Reihe nach. Die Orte stehen in den Transfers der Tage, nicht an den Belegen |
+| 39 | **Reiter: Heute, Reiseplan, Dokumente, Budget, Translator, Mehr** | Entscheid Lio. Hebt Entscheid 33 auf |
 
 **Voraussetzung fuer Entscheid 37:** Was noch vom Konto abgebucht wird,
 etwa Hotels, muss in der App als Buchung mit Preis und Zahlung

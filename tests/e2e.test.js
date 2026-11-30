@@ -191,7 +191,7 @@ const feld = (page, k) => page.inputValue('#bf-' + k);
     gleich('Heute: Wetter nennt den Ort', /^Wetter in /.test(await page.textContent('#wxOrt')), true);
     await page.evaluate(() => { localStorage.setItem('reisebegleiter_notizen', ''); heuteNotizZeichnen(); });
     gleich('Heute: ohne Notiz keine Notiz-Karte', await page.isVisible('#todayNotiz'), false);
-    gleich('Start: sechs Reiter in der Leiste', await page.locator('.nav .nav-btn .nav-label').allTextContents(), ['Heute', 'Reiseplan', 'Budget', 'Dokumente', 'Translator', 'Mehr']);
+    gleich('Start: sechs Reiter in der Leiste', await page.locator('.nav .nav-btn .nav-label').allTextContents(), ['Heute', 'Reiseplan', 'Dokumente', 'Budget', 'Translator', 'Mehr']);
     gleich('Leiste bei 390 px: kein Überlauf, jeder Knopf gross genug, keine Beschriftung abgeschnitten', await page.evaluate(() => {
       const nav = document.querySelector('.nav'), k = Array.from(nav.querySelectorAll('.nav-btn'));
       return [nav.scrollWidth <= nav.clientWidth, k.every(b => b.getBoundingClientRect().height >= 44 && b.getBoundingClientRect().width >= 44),
