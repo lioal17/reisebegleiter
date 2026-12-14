@@ -513,16 +513,16 @@ const feld = (page, k) => page.inputValue('#bf-' + k);
       ['993.35', "1'626.65"]);
     gleich('S6: Budget ohne «Noch offen» und ohne Aufschlüsselung', await page.evaluate(() => { const t = document.getElementById('budgetInhalt').textContent;
       return [!!document.getElementById('zwOffen'), /Nach Kategorie|Nach Land|Nach Reiseort|Pro Tag/.test(t), /Auswertung und Abschluss/.test(t)]; }), [false, false, false]);
-    /* Budget aus Kontostand: 1000 verfuegbar, 500 Reserve. Bezahlt sind
-       993.35, also Budget 2493.35. Verbleibend = 1500 - offen 340 -
-       geplant 40 = 1120, ohne Reserve 620. */
+    /* Budget aus Bargeld und Reserve: 1000 Reserve, 3000 THB zu Kurs 30
+       = 100. Bezahlt sind 993.35, also Budget 2093.35. Verbleibend =
+       1100 - offen 340 - geplant 40 = 720. */
     await page.click('#zkBudget');
-    await page.fill('#kontoVerfuegbar', '1000');
-    await page.fill('#kontoReserve', '500');
-    await page.click('#kontoSpeichern');
+    await page.fill('#geldReserve', '1000');
+    await page.fill('#geldBar .geld-bar-betrag', '3000');
+    await page.click('#geldSpeichern');
     await blattZu(page);
-    gleich('S6: Budget aus Kontostand rechnet das Bezahlte dazu', await page.evaluate(() => { const a = Kern.abrechnung(appData, ausgaben, kurse); return [a.budget, a.verbleibend, appData.budget.konto.basis]; }), [2493.35, 1120, 993.35]);
-    gleich('S6: Anzeige Kontostand und ohne Reserve', [/Konto 1.000\.00 \+ Reserve 500\.00/.test(await page.textContent('#zkBudgetSub')), /ohne Reserve 620\.00/.test(await page.textContent('#zwVerbleibendSub'))], [true, true]);
+    gleich('S6: Budget aus Bargeld und Reserve rechnet das Bezahlte dazu', await page.evaluate(() => { const a = Kern.abrechnung(appData, ausgaben, kurse); return [a.budget, a.verbleibend, appData.budget.geld.basis]; }), [2093.35, 720, 993.35]);
+    gleich('S6: Anzeige Bargeld und Reserve', [await page.textContent('#zwBar'), (await page.textContent('#zwReserve')).replace('’', "'"), /3.000 THB/.test(await page.textContent('#zwBarSub'))], ['100.00', "1'000.00", true]);
     await tippeReiter(page, 'screenTools');
     await page.click('#endauswertungBtn');
     await page.waitForSelector('#sheet.auf .auswertung-karte');
@@ -541,14 +541,14 @@ const feld = (page, k) => page.inputValue('#bf-' + k);
     await page.click('#buchungOk');
     await blattZu(page);
     gleich('S6: nach dem Bezahlen gleiche Gesamtsumme, nichts doppelt', await page.evaluate(() => { const a = Kern.abrechnung(appData, ausgaben, kurse); return [a.gesamt, a.offen, a.geplant, a.bezahltBuchungen]; }), [1373.35, 20, 40, 1270]);
-    gleich('S6: Kontostand, Hotel bezahlt: Verbleibend bleibt gleich', await page.evaluate(() => Kern.abrechnung(appData, ausgaben, kurse).verbleibend), 1120);
+    gleich('S6: Hotel bezahlt: Verbleibend bleibt gleich, Reserve sinkt', await page.evaluate(() => [Kern.abrechnung(appData, ausgaben, kurse).verbleibend, Kern.geldStand(appData, ausgaben, kurse).reserve]), [720, 680]);
     /* Das Buchungsblatt gleitet noch hinaus, deshalb direkt aufrufen */
     await page.evaluate(() => { showScreen('screenBudget'); budgetBlatt(); });
     await page.waitForSelector('#sheet.auf #budgetFeld');
     await page.fill('#budgetFeld', '3000');
     await page.click('#budgetSpeichern');
     await blattZu(page);
-    gleich('S6: Gesamtbudget von Hand hebt den Kontostand auf', await page.evaluate(() => [appData.budget.gesamt_chf, !!appData.budget.konto]), [3000, false]);
+    gleich('S6: Gesamtbudget von Hand hebt Bargeld und Reserve auf', await page.evaluate(() => [appData.budget.gesamt_chf, !!appData.budget.konto, !!appData.budget.geld]), [3000, false, false]);
     await page.evaluate(() => showScreen('screenTools'));
     /* CSV */
     const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#auswertungKarte .btn >> text=CSV exportieren')]);
@@ -680,6 +680,69 @@ const feld = (page, k) => page.inputValue('#bf-' + k);
     await g.page.click('#catGrid .cat-btn >> nth=0', { position: { x: 20, y: 40 } });
     gleich('Kursdienst aus: Ausgabe wird trotzdem gebucht', await g.page.evaluate(() => ausgaben.map(e => e.chf)), [10]);
     await g.ctx.close();
+
+    /* ============ Bargeld, Reserve, Abheben, Bar und Karte ============
+       Eigener Kurs 40 THB. Alles erfunden. */
+    const gw = await fenster(browser, basis, {});
+    alleLogs.push(['Geldstand', gw.log]);
+    const gp = gw.page;
+    await tippeReiter(gp, 'screenBudget');
+    gleich('Geld: Massage als Kachel, sieben Kacheln in vier Spalten', await gp.evaluate(() => [Array.from(document.querySelectorAll('#catGrid .cat-btn')).map(b => b.textContent.trim()).indexOf('Massage') !== -1,
+      document.querySelectorAll('#catGrid .cat-btn').length, document.getElementById('catGrid').classList.contains('vier')]), [true, 7, true]);
+    gleich('Geld: ohne Startstand keine Abheben-Knöpfe', await gp.isVisible('#geldAbheben'), false);
+    await gp.click('#zkBudget');
+    await gp.fill('#geldReserve', '1000');
+    await gp.fill('#geldBar .geld-bar-betrag', '4000');
+    await gp.click('#geldSpeichern');
+    await blattZu(gp);
+    const gBudget = await gp.evaluate(() => appData.budget.gesamt_chf);
+    const gBasis = await gp.evaluate(() => appData.budget.geld.basis);
+    gleich('Geld: Budget = bezahlt + Bargeld + Reserve', gBudget, Math.round((gBasis + 1100) * 100) / 100);
+    await gp.click('#geldAbheben');
+    await gp.fill('#abBetrag', '6000');
+    await gp.fill('#abChf', '150');
+    await gp.click('#abOk');
+    await blattZu(gp);
+    gleich('Geld: Abheben schiebt von der Reserve ins Bargeld', await gp.evaluate(() => { const g = Kern.geldStand(appData, ausgaben, kurse); return [g.reserve, g.bar[0].betrag, g.barChf, ausgaben.length]; }), [850, 10000, 250, 0]);
+    await gp.fill('#spendAmount', '600');
+    await gp.click('#catGrid .cat-btn >> nth=0', { position: { x: 20, y: 40 } });
+    await gp.click('#zahlartSchalter button[data-zahlart="karte"]');
+    await gp.fill('#spendAmount', '300');
+    await gp.click('#catGrid .cat-btn >> text=Massage', { position: { x: 20, y: 40 } });
+    gleich('Geld: Bar senkt Bargeld, Karte senkt Reserve', await gp.evaluate(() => { const g = Kern.geldStand(appData, ausgaben, kurse);
+      return [ausgaben.map(e => [e.kategorie, e.zahlart, e.chf]), g.bar[0].betrag, g.reserve, einst.zahlart]; }), [[['Essen', 'bar', 15], ['Massage', 'karte', 7.5]], 9400, 842.5, 'karte']);
+    await gp.click('#kassensturz');
+    await gp.fill('#ks-THB', '9000');
+    await gp.click('#ksOk');
+    await blattZu(gp);
+    gleich('Geld: Kassensturz bucht den Fehlbetrag als Unerfasst', await gp.evaluate(() => { const e = ausgaben[ausgaben.length - 1]; return [e.kategorie, e.betrag, e.chf, e.zahlart, Kern.geldStand(appData, ausgaben, kurse).bar[0].betrag]; }), ['Unerfasst', 400, 10, 'bar', 9000]);
+    gleich('Geld: Summe geht auf', await gp.evaluate(() => { const g = Kern.geldStand(appData, ausgaben, kurse); return Math.round((g.bezahlt + g.barChf + g.reserve) * 100) / 100; }), gBudget);
+    /* Abhebung mit Gebuehr setzt den echten Kurs, Loeschen rechnet zurueck */
+    await gp.click('#geldAbheben');
+    await gp.fill('#abBetrag', '1000');
+    await gp.fill('#abChf', '26');
+    await gp.click('#abOk');
+    await blattZu(gp);
+    gleich('Geld: Abhebung setzt den echten Kurs', await gp.evaluate(() => kurse.eigen.THB.kurs), 38.4615);
+    await gp.click('#abhebungenKarte .hist-eintrag >> nth=0');
+    await gp.waitForFunction(() => appData.budget.geld.bewegungen.length === 1);
+    gleich('Geld: gelöschte Abhebung ist zurückgerechnet', await gp.evaluate(() => Kern.geldStand(appData, ausgaben, kurse).reserve), 842.5);
+    await gp.click('#kassensturz');
+    await gp.fill('#ks-THB', '9500');
+    await gp.click('#ksOk');
+    await blattZu(gp);
+    gleich('Geld: Mehrbetrag korrigiert das Bargeld ohne Ausgabe', await gp.evaluate(() => [ausgaben.length, Kern.geldStand(appData, ausgaben, kurse).bar[0].betrag]), [3, 9500]);
+    /* Bar oder Karte im Stift-Blatt aendern */
+    await gp.click('#histOeffnen');
+    await gp.click('#sheet .hist-eintrag >> text=Essen');
+    await gp.click('#blattZahlart .chip-wahl[data-zahlart="karte"]');
+    await gp.click('#blattOk');
+    await gp.waitForFunction(() => ausgaben[0].zahlart === 'karte');
+    await gp.reload();
+    await gp.waitForFunction(() => typeof appData !== 'undefined' && appData && typeof ausgaben !== 'undefined' && ausgaben.length === 3);
+    gleich('Geld: nach Neustart bleibt alles', await gp.evaluate(() => [ausgaben.map(e => e.zahlart), Kern.geldStand(appData, ausgaben, kurse).reserve, einst.zahlart,
+      document.querySelector('#zahlartSchalter .an').dataset.zahlart]), [['karte', 'karte', 'bar'], 827.5, 'karte', 'karte']);
+    await gw.ctx.close();
 
     /* ============ Bestehende Daten: Umstellung ohne Verlust ============ */
     const altAusgaben = [{ betrag: 450, kategorie: 'Essen', notiz: 'Abendessen', ts: new Date(2026, 11, 22, 19, 30).getTime() },

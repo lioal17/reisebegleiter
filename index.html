@@ -666,6 +666,21 @@ body.foto-an .palm-deco, body.foto-an .hero-bg { display: none; }
 .spend-cur-unit { font-size: var(--fs-sub); color: var(--muted); font-weight: var(--fw-semi); }
 .spend-cur-chf { font-size: var(--fs-sub); color: var(--teal); }
 .cat-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--sp-s); }
+.cat-grid.vier { grid-template-columns: repeat(4, 1fr); }
+.zahlart-schalter {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px;
+  background: var(--bg2); border: 1px solid var(--line); border-radius: 999px;
+  margin-bottom: var(--sp-s);
+}
+.zahlart-schalter button {
+  background: none; border: none; border-radius: 999px; min-height: 36px;
+  color: var(--muted); font-family: inherit; font-size: var(--fs-sub); font-weight: var(--fw-semi); cursor: pointer;
+}
+.zahlart-schalter button.an { background: var(--teal-bg); color: var(--teal); }
+.geld-knoepfe { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-s); margin-bottom: var(--gap-card); }
+.bar-zeile { display: flex; gap: var(--sp-s); align-items: center; margin-bottom: var(--sp-s); }
+.bar-zeile .input-field { flex: 1; margin: 0; }
+.bar-zeile select.input-field { flex: 0 0 96px; }
 .cat-btn {
   position: relative;
   display: flex; flex-direction: column; align-items: center; justify-content: center;
@@ -1265,6 +1280,11 @@ body.foto-an .zahl-kachel { background: rgba(21, 29, 30, 0.92); } /* ohne Weichz
           <div class="spend-cur-chf" id="spendChf">0.00 CHF</div>
         </div>
       </div>
+      <!-- Bar oder Karte, bleibt auf der letzten Wahl stehen. -->
+      <div class="zahlart-schalter" id="zahlartSchalter" role="group" aria-label="Bezahlt mit">
+        <button type="button" data-zahlart="bar">Bar</button>
+        <button type="button" data-zahlart="karte">Karte</button>
+      </div>
       <div class="cat-grid" id="catGrid"></div>
       <div class="spend-last" id="spendLast"></div>
     </div>
@@ -1518,8 +1538,10 @@ var Kern = (function () {
     { id: 'erstattet', name: 'erstattet' }
   ];
 
-  /* Kategorien. "schnell" sind die sechs Kacheln fuer den Weg mit
+  /* Kategorien. "schnell" sind die Kacheln fuer den Weg mit
      zwei Tipps (Entscheid vom 09.08.2026, bestaetigt am 12.11.2026).
+     Seit 14.12.2026 sieben: Massage kam dazu, auf Wunsch.
+     "Unerfasst" nimmt den Fehlbetrag eines Kassensturzes auf.
      Der Rest steht im Detailblatt und nimmt die Kosten der Buchungen
      auf. Die Liste laesst sich in der App erweitern. */
   const KATEGORIEN = [
@@ -1528,6 +1550,7 @@ var Kern = (function () {
     { name: 'Konsum',       ic: 'bag',      schnell: true },
     { name: 'Aktivitäten',  ic: 'palm',     schnell: true },
     { name: 'Roller',       ic: 'scooter',  schnell: true },
+    { name: 'Massage',      ic: 'lotus',    schnell: true },
     { name: 'Sonstiges',    ic: 'wallet',   schnell: true },
     { name: 'Flüge',        ic: 'plane' },
     { name: 'Unterkunft',   ic: 'bed' },
@@ -1539,7 +1562,8 @@ var Kern = (function () {
     { name: 'Tauchen',      ic: 'ship' },
     { name: 'Eintritt',     ic: 'ticket' },
     { name: 'Trinkgeld',    ic: 'wallet' },
-    { name: 'Versicherung', ic: 'shield' }
+    { name: 'Versicherung', ic: 'shield' },
+    { name: 'Unerfasst',    ic: 'wallet' }
   ];
 
   /* ---------- Datum und Zeit ---------- */
@@ -2428,7 +2452,8 @@ var Kern = (function () {
     const ts = o.ts || Date.now();
     const raus = {
       v: 2, id: o.id || neueId('a'), betrag: betrag, waehrung: w, kategorie: o.kategorie || 'Sonstiges',
-      notiz: o.notiz || '', ts: ts, tag: o.tag || tagAusZeit(ts), land: o.land || '', ort: o.ort || ''
+      notiz: o.notiz || '', ts: ts, tag: o.tag || tagAusZeit(ts), land: o.land || '', ort: o.ort || '',
+      zahlart: o.zahlart === 'karte' ? 'karte' : 'bar'
     };
     if (o.bezahltChf > 0) {
       raus.chf = rund2(o.bezahltChf); raus.chfArt = 'bezahlt';
@@ -2474,6 +2499,64 @@ var Kern = (function () {
      aendert sich Verbleibend nicht, das Geld war schon eingeplant. */
   function budgetAusKonto(verfuegbar, reserve, bezahltBisher) {
     return rund2((Number(verfuegbar) || 0) + (Number(reserve) || 0) + (Number(bezahltBisher) || 0));
+  }
+
+  /* Geldstand (Entscheid 38, 14.12.2026): drei Toepfe, Bezahlt,
+     Bargeld und Reserve. Die Reserve ist das Geld auf dem Konto, von
+     dem abgehoben und mit Karte bezahlt wird. Gesetzt wird ein
+     Startstand mit Zeitstempel, danach rechnet die App:
+     Barausgabe senkt das Bargeld in ihrer Waehrung, Kartenausgabe
+     senkt die Reserve, Abhebung senkt die Reserve um die abgebuchten
+     Franken und hebt das Bargeld um den erhaltenen Betrag. Eine
+     Abhebung ist keine Ausgabe. Buchungen, die seit dem Start auf
+     "bezahlt" gesetzt wurden, gehen ebenfalls von der Reserve ab.
+     Ausgaben vor dem Start sind im Startstand schon enthalten. */
+  function geldStand(daten, ausgaben, kurse) {
+    const g = daten && daten.budget && daten.budget.geld;
+    if (!g || typeof g.reserve !== 'number') return null;
+    const heimat = ((daten && daten.reise) || {}).heimatWaehrung || 'CHF';
+    const stand = Number(g.stand) || 0;
+    const bar = {};
+    const dazu = function (w, n) { bar[w] = rund2((bar[w] || 0) + n); };
+    Object.keys(g.bar || {}).forEach(function (w) { dazu(w, Number(g.bar[w]) || 0); });
+    let reserve = Number(g.reserve) || 0, abgehoben = 0, karte = 0;
+    (g.bewegungen || []).forEach(function (b) {
+      if (!b || !(Number(b.ts) >= stand)) return;
+      const w = b.waehrung || heimat;
+      if (b.art === 'abhebung') {
+        dazu(w, Number(b.betrag) || 0);
+        reserve = rund2(reserve - (Number(b.chf) || 0));
+        abgehoben = rund2(abgehoben + (Number(b.chf) || 0));
+      } else if (b.art === 'korrektur') {
+        dazu(w, Number(b.betrag) || 0);
+      }
+    });
+    (ausgaben || []).forEach(function (e) {
+      if (!e || !(Number(e.ts) >= stand)) return;
+      if (e.zahlart === 'karte') {
+        reserve = rund2(reserve - (Number(e.chf) || 0));
+        karte = rund2(karte + (Number(e.chf) || 0));
+      } else {
+        dazu(e.waehrung || heimat, -(Number(e.betrag) || 0));
+      }
+    });
+    const ab = abrechnung(daten, ausgaben, kurse);
+    const buchungenSeither = rund2(ab.bezahltBuchungen - (Number(g.basisBuchungen) || 0));
+    reserve = rund2(reserve - buchungenSeither);
+    let barChf = 0;
+    const ohneKurs = [];
+    const barListe = Object.keys(bar).filter(function (w) { return bar[w] !== 0 || (g.bar && w in g.bar); })
+      .map(function (w) {
+        const k = kursFuer(kurse, w, heimat);
+        const chf = k ? rund2(bar[w] / k.kurs) : null;
+        if (chf === null) ohneKurs.push(w); else barChf = rund2(barChf + chf);
+        return { waehrung: w, betrag: bar[w], chf: chf };
+      })
+      .sort(function (a, b) { return (b.chf || 0) - (a.chf || 0); });
+    return {
+      stand: stand, reserve: reserve, bar: barListe, barChf: barChf, ohneKurs: ohneKurs,
+      abgehoben: abgehoben, karte: karte, buchungenSeither: buchungenSeither, bezahlt: ab.tatsaechlich
+    };
   }
 
   function abrechnung(daten, ausgaben, kurse) {
@@ -2682,7 +2765,7 @@ var Kern = (function () {
     buchungMischen: buchungMischen, buchungAlsTicket: buchungAlsTicket, belegTraeger: belegTraeger, kachelVon: kachelVon, belegZuordnen: belegZuordnen,
     tagesAnsicht: tagesAnsicht, istUnterkunft: istUnterkunft, flugNummer: flugNummer,
     chfSchaetzen: chfSchaetzen, kursFuer: kursFuer, ausgabeMigrieren: ausgabeMigrieren, ausgabeNeu: ausgabeNeu,
-    buchungChf: buchungChf, abrechnung: abrechnung, budgetAusKonto: budgetAusKonto, auswertung: auswertung, csv: csv, csvFeld: csvFeld,
+    buchungChf: buchungChf, abrechnung: abrechnung, budgetAusKonto: budgetAusKonto, geldStand: geldStand, auswertung: auswertung, csv: csv, csvFeld: csvFeld,
     landInfo: landInfo, landAusZone: landAusZone
   };
 })();
@@ -2710,6 +2793,7 @@ const ICONS = {
   chevR: '<path d="M9 5l7 7-7 7"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   warn: '<path d="M12 3l10 18H2L12 3z"/><path d="M12 10v4"/><path d="M12 17.5v.5"/>',
+  lotus: '<path d="M12 19.5c-2.3-1.9-3.4-4.3-3.4-6.9S9.7 7.6 12 5c2.3 2.6 3.4 5 3.4 7.6s-1.1 5-3.4 6.9z"/><path d="M10.6 19.2C7 19 4.2 16.8 3.5 13.4c1.9-.3 3.6 0 5.1.8"/><path d="M13.4 19.2c3.6-.2 6.4-2.4 7.1-5.8-1.9-.3-3.6 0-5.1.8"/>',
   palm: '<path d="M12 21c0-6 1-9.5 3-12.5"/><path d="M15 8.5C12 6.5 9 6.7 7 8.7M15 8.5c-.3-3 1.4-4.8 4-5.3M15 8.5c2.8-1.2 5.3-.2 6.5 2"/>',
   send: '<path d="M3 11l18-8-8 18-2-8-8-2z"/>',
   utensils: '<path d="M7 3v18M4 3v5a3 3 0 0 0 6 0V3"/><path d="M17 3c-2 3-2 6.5 0 9v9"/>',
@@ -5380,6 +5464,34 @@ function waehlerFuellen() {
 function kategorien() {
   return (Array.isArray(einst.kategorien) && einst.kategorien.length) ? einst.kategorien : Kern.KATEGORIEN;
 }
+/* Massage kam am 14.12.2026 als Kachel dazu. Wer die Liste schon
+   angepasst hat, hat eine eigene Fassung gespeichert und saehe die
+   neue Kachel nie. Deshalb einmalig nachtragen; wer sie danach
+   abwaehlt oder entfernt, bekommt sie nicht wieder. */
+function kategorienNachtragen() {
+  if (einst.katMassage || !Array.isArray(einst.kategorien) || !einst.kategorien.length) return;
+  const da = einst.kategorien.find(k => k.name.toLowerCase() === 'massage');
+  if (da) da.schnell = true;
+  else {
+    const i = einst.kategorien.findIndex(k => k.name === 'Sonstiges');
+    einst.kategorien.splice(i === -1 ? einst.kategorien.length : i, 0, { name: 'Massage', ic: 'lotus', schnell: true });
+  }
+  einst.katMassage = true;
+  einstSpeichern();
+}
+
+/* Bar oder Karte fuer den schnellen Weg. Bleibt auf der letzten
+   Wahl stehen, ohne Angabe gilt Bar. */
+function zahlartJetzt() { return einst.zahlart === 'karte' ? 'karte' : 'bar'; }
+function zahlartZeichnen() {
+  document.querySelectorAll('#zahlartSchalter button').forEach(b => b.classList.toggle('an', b.dataset.zahlart === zahlartJetzt()));
+}
+document.querySelectorAll('#zahlartSchalter button').forEach(b => b.addEventListener('click', () => {
+  einst.zahlart = b.dataset.zahlart;
+  einstSpeichern();
+  zahlartZeichnen();
+}));
+
 function katInfo(name) {
   return kategorien().find(k => k.name === name) || Kern.KATEGORIEN.find(k => k.name === name) || { name: name, ic: 'wallet' };
 }
@@ -5411,7 +5523,7 @@ function ausgabeAusRoh(e) {
       kurs: Number(e.kurs) || null, kursArt: String(e.kursArt || ''), chf: Math.round(e.chf * 100) / 100,
       chfArt: e.chfArt === 'bezahlt' ? 'bezahlt' : 'geschaetzt', kategorie: String(e.kategorie || 'Sonstiges'),
       notiz: String(e.notiz || ''), ts: Number(e.ts) || Date.now(), tag: Kern.istIso(e.tag) ? e.tag : Kern.tagAusZeit(Number(e.ts) || Date.now()),
-      land: String(e.land || ''), ort: String(e.ort || '')
+      land: String(e.land || ''), ort: String(e.ort || ''), zahlart: e.zahlart === 'karte' ? 'karte' : 'bar'
     };
   }
   return Kern.ausgabeMigrieren(katMigration({
@@ -5480,7 +5592,10 @@ function vorschauChf(betrag, w) {
 function renderCatGrid() {
   const grid = document.getElementById('catGrid');
   grid.innerHTML = '';
-  kategorien().filter(k => k.schnell).forEach(k => {
+  const schnelle = kategorien().filter(k => k.schnell);
+  /* Sieben oder acht Kacheln in vier Spalten: zwei Reihen statt drei. */
+  grid.classList.toggle('vier', schnelle.length === 7 || schnelle.length === 8);
+  schnelle.forEach(k => {
     const b = document.createElement('button');
     b.className = 'cat-btn';
     b.type = 'button';
@@ -5498,7 +5613,7 @@ function renderCatGrid() {
         titel: 'Ausgabe erfassen',
         betrag: zahl(document.getElementById('spendAmount').value) || 0,
         waehrung: aktWaehrung(),
-        kategorie: k.name, notiz: '',
+        kategorie: k.name, notiz: '', zahlart: zahlartJetzt(),
         knopf: 'Buchen',
         speichern: roh => {
           const obj = ausgabeAusBlatt(roh, null);
@@ -5537,7 +5652,7 @@ function buchen(kategorie, btn) {
   const feld = document.getElementById('spendAmount');
   const betrag = zahl(feld.value);
   if (betrag <= 0) { feld.focus(); return; }
-  const eintrag = Kern.ausgabeNeu({ betrag: betrag, waehrung: aktWaehrung(), kategorie: kategorie, land: aktLand(), ort: heuteOrt() }, kurse, heimat());
+  const eintrag = Kern.ausgabeNeu({ betrag: betrag, waehrung: aktWaehrung(), kategorie: kategorie, land: aktLand(), ort: heuteOrt(), zahlart: zahlartJetzt() }, kurse, heimat());
   /* Ohne Kurs gibt es keinen Franken-Betrag, und ein erfundener waere
      schlimmer als keiner. Der Betrag bleibt im Feld stehen. */
   if (!eintrag) { ohneKursMelden(aktWaehrung()); return; }
@@ -5567,12 +5682,12 @@ function ausgabeText(e) {
 function ausgabeAusBlatt(roh, alt) {
   const basis = {
     betrag: roh.betrag, waehrung: roh.waehrung, kategorie: roh.kategorie, notiz: roh.notiz, bezahltChf: roh.bezahltChf,
-    ts: alt ? alt.ts : Date.now(), id: alt ? alt.id : undefined, tag: alt ? alt.tag : undefined,
+    zahlart: roh.zahlart, ts: alt ? alt.ts : Date.now(), id: alt ? alt.id : undefined, tag: alt ? alt.tag : undefined,
     land: alt ? alt.land : aktLand(), ort: alt ? alt.ort : heuteOrt()
   };
   const mitBetrag = roh.bezahltChf > 0;
   if (alt && !mitBetrag && alt.betrag === roh.betrag && alt.waehrung === roh.waehrung && alt.chfArt !== 'bezahlt') {
-    return Object.assign({}, alt, { kategorie: roh.kategorie, notiz: roh.notiz });
+    return Object.assign({}, alt, { kategorie: roh.kategorie, notiz: roh.notiz, zahlart: roh.zahlart === 'karte' ? 'karte' : 'bar' });
   }
   if (alt && !mitBetrag && alt.waehrung === roh.waehrung && alt.kurs > 0 && alt.kursArt !== 'bezahlt' && alt.kursArt !== 'heimat') {
     const eigen = {};
@@ -5604,7 +5719,7 @@ function zeigeLetzte() {
   const zusatz = ausgabeText(letzteBuchung);
   box.innerHTML =
     '<div class="spend-last-text">Gebucht: ' + esc(betragText(letzteBuchung.betrag, letzteBuchung.waehrung)) + ' · ' +
-      esc(letzteBuchung.kategorie) + (zusatz ? ' · ' + esc(zusatz) : '') + '</div>' +
+      esc(letzteBuchung.kategorie) + (letzteBuchung.zahlart === 'karte' ? ' · Karte' : ' · Bar') + (zusatz ? ' · ' + esc(zusatz) : '') + '</div>' +
     '<button class="spend-undo" type="button" id="spendUndo">Rückgängig</button>';
   box.classList.add('on');
   document.getElementById('spendUndo').addEventListener('click', () => {
@@ -5710,7 +5825,7 @@ function verlaufBlatt() {
       '<div class="hist-ic">' + icon(k.ic, 18) + '</div>' +
       '<div class="hist-main">' +
         '<div class="hist-titel">' + esc(x.e.kategorie) + '</div>' +
-        '<div class="hist-sub">' + uhrzeit(x.e.ts) + (zusatz ? ' · ' + esc(zusatz) : '') + '</div>' +
+        '<div class="hist-sub">' + uhrzeit(x.e.ts) + (x.e.zahlart === 'karte' ? ' · Karte' : ' · Bar') + (zusatz ? ' · ' + esc(zusatz) : '') + '</div>' +
       '</div>' +
       '<div class="hist-rechts">' +
         '<div class="hist-thb">' + esc(betragText(x.e.betrag, x.e.waehrung)) + '</div>' +
@@ -5730,7 +5845,7 @@ function ausgabeBearbeiten(idx) {
   ausgabeBlatt({
     titel: 'Ausgabe bearbeiten',
     sub: uhrzeit(e.ts) + ' · ' + tagTitel(e.ts),
-    betrag: e.betrag, waehrung: e.waehrung, kategorie: e.kategorie, notiz: e.notiz || '',
+    betrag: e.betrag, waehrung: e.waehrung, kategorie: e.kategorie, notiz: e.notiz || '', zahlart: e.zahlart || 'bar',
     bezahltChf: (e.chfArt === 'bezahlt' && e.waehrung !== heimat()) ? e.chf : 0,
     eintrag: e,
     knopf: 'Speichern',
@@ -5871,6 +5986,29 @@ function ausgabeBlatt(o) {
     katReihe.appendChild(c);
   });
 
+  /* Bar oder Karte. Bar senkt das Bargeld, Karte die Reserve. */
+  let zahlart = o.zahlart === 'karte' ? 'karte' : 'bar';
+  const zaLabel = document.createElement('div');
+  zaLabel.className = 'sheet-label';
+  zaLabel.textContent = 'Bezahlt mit';
+  sheet.appendChild(zaLabel);
+  const zaReihe = document.createElement('div');
+  zaReihe.className = 'chip-reihe';
+  zaReihe.id = 'blattZahlart';
+  [['bar', 'Bar'], ['karte', 'Karte']].forEach(z => {
+    const c = document.createElement('button');
+    c.className = 'chip-wahl' + (zahlart === z[0] ? ' an' : '');
+    c.type = 'button';
+    c.dataset.zahlart = z[0];
+    c.textContent = z[1];
+    c.addEventListener('click', () => {
+      zahlart = z[0];
+      zaReihe.querySelectorAll('.chip-wahl').forEach(x => x.classList.toggle('an', x.dataset.zahlart === zahlart));
+    });
+    zaReihe.appendChild(c);
+  });
+  sheet.appendChild(zaReihe);
+
   /* Notiz. Hier steht, wofuer das Geld weggegangen ist: "Jetski",
      "Souvenir", "Grab zum Flughafen". Deshalb keine Unterkategorien. */
   const notizLabel = document.createElement('div');
@@ -5935,6 +6073,7 @@ function ausgabeBlatt(o) {
       waehrung: waehrung,
       kategorie: kategorie,
       notiz: notizFeld.value.trim(),
+      zahlart: zahlart,
       bezahltChf: waehrung !== heimat() ? zahl(echtFeld.value) : 0
     });
     /* false heisst: nicht gespeichert. Dann bleibt das Blatt offen,
@@ -8022,8 +8161,11 @@ function budgetKonto() {
   const k = appData && appData.budget && appData.budget.konto;
   return k && typeof k.verfuegbar === 'number' ? k : null;
 }
+function geldStandJetzt() { return Kern.geldStand(appData || {}, ausgaben, kurse); }
 function budgetSubText(ab, h) {
   if (!ab.budget) return 'antippen zum Setzen';
+  const g = appData.budget && appData.budget.geld;
+  if (g && typeof g.reserve === 'number') return h + ' · Start ' + datumKurz(g.stand) + ' · antippen zum Ändern';
   const k = budgetKonto();
   if (!k) return h + ' · antippen zum Ändern';
   return 'Konto ' + geld(k.verfuegbar) + (k.reserve ? ' + Reserve ' + geld(k.reserve) : '') + (k.stand ? ' · Stand ' + datumKurz(k.stand) : '');
@@ -8035,6 +8177,207 @@ function verbleibendSubText(ab, h) {
   if (!k || !k.reserve) return h + ' · nach bezahlt und offen';
   const ohne = Kern.budgetAusKonto(ab.verbleibend, -k.reserve, 0);
   return h + ' · ohne Reserve ' + (ohne < 0 ? '−' : '') + geld(Math.abs(ohne));
+}
+
+/* ---------- Bargeld und Reserve (Entscheid 38, 14.12.2026) ---------- */
+function geldKacheln(h) {
+  const gs = geldStandJetzt();
+  if (!gs) return '';
+  const barTeile = gs.bar.filter(b => b.betrag !== 0 && b.waehrung !== h).map(b => betragText(b.betrag, b.waehrung));
+  const barHeimat = gs.bar.find(b => b.waehrung === h && b.betrag !== 0);
+  if (barHeimat) barTeile.push(betragText(barHeimat.betrag, h));
+  return '<div class="zahl-kachel" id="zkBar"><div class="zahl-wort">Bargeld</div><div class="zahl-wert' + (gs.barChf < 0 ? ' minus' : '') + '" id="zwBar">' +
+      (gs.barChf < 0 ? '−' : '') + geld(Math.abs(gs.barChf)) + '</div><div class="zahl-sub" id="zwBarSub">' +
+      esc(barTeile.length ? barTeile.join(' · ') : 'leer') + (gs.ohneKurs.length ? ' · ohne Kurs: ' + esc(gs.ohneKurs.join(', ')) : '') + '</div></div>' +
+    '<div class="zahl-kachel" id="zkReserve"><div class="zahl-wort">Reserve</div><div class="zahl-wert' + (gs.reserve < 0 ? ' minus' : '') + '" id="zwReserve">' +
+      (gs.reserve < 0 ? '−' : '') + geld(Math.abs(gs.reserve)) + '</div><div class="zahl-sub" id="zwReserveSub">' + h + ' auf dem Konto</div></div>';
+}
+function geldTeilZeichnen(box, raster, h) {
+  const g = appData.budget && appData.budget.geld;
+  if (!g || typeof g.reserve !== 'number') return;
+  raster.querySelector('#zkBar').addEventListener('click', kassensturzBlatt);
+  const knoepfe = document.createElement('div');
+  knoepfe.className = 'geld-knoepfe';
+  const ab = document.createElement('button');
+  ab.className = 'btn'; ab.type = 'button'; ab.id = 'geldAbheben';
+  ab.innerHTML = icon('wallet', 16) + 'Geld abheben';
+  ab.addEventListener('click', abhebenBlatt);
+  const ks = document.createElement('button');
+  ks.className = 'btn btn-secondary'; ks.type = 'button'; ks.id = 'kassensturz';
+  ks.textContent = 'Kassensturz';
+  ks.addEventListener('click', kassensturzBlatt);
+  knoepfe.appendChild(ab); knoepfe.appendChild(ks);
+  box.appendChild(knoepfe);
+
+  const liste = (g.bewegungen || []).filter(b => b && b.ts >= g.stand).slice().sort((a, b) => b.ts - a.ts);
+  if (!liste.length) return;
+  const karte = karteMit('Abhebungen und Korrekturen', '');
+  karte.id = 'abhebungenKarte';
+  liste.forEach(b => {
+    const z = document.createElement('div');
+    z.className = 'hist-eintrag';
+    const titel = b.art === 'abhebung' ? 'Abhebung' : 'Kassensturz, Mehrbetrag';
+    z.innerHTML = '<div class="hist-ic">' + icon('wallet', 18) + '</div>' +
+      '<div class="hist-main"><div class="hist-titel">' + titel + '</div><div class="hist-sub">' + datumKurz(b.ts) + ' ' + uhrzeit(b.ts) + '</div></div>' +
+      '<div class="hist-rechts"><div class="hist-thb">+' + esc(betragText(b.betrag, b.waehrung)) + '</div>' +
+      (b.art === 'abhebung' ? '<div class="hist-chf">' + (b.chfArt === 'geschaetzt' ? '≈ ' : '') + '−' + geld(b.chf) + ' ' + esc(h) + ' Reserve</div>' : '') + '</div>';
+    z.addEventListener('click', () => {
+      if (!confirm(titel + ' vom ' + datumKurz(b.ts) + ' über ' + betragText(b.betrag, b.waehrung) + ' löschen?\n\nBargeld und Reserve werden zurückgerechnet. Ein beim Abheben gesetzter eigener Kurs bleibt.')) return;
+      const vorher = g.bewegungen.slice();
+      g.bewegungen = g.bewegungen.filter(x => x.id !== b.id);
+      if (!datenSpeichern()) { g.bewegungen = vorher; return; }
+      renderBudget();
+    });
+    karte.appendChild(z);
+  });
+  box.appendChild(karte);
+}
+
+/* Abheben: Reserve sinkt um die abgebuchten Franken, Bargeld steigt
+   um den erhaltenen Betrag. Sind beide bekannt, ergibt das den echten
+   Kurs samt Gebuehr. Er wird als eigener Kurs gesetzt, damit die
+   folgenden Barausgaben zu diesem Kurs zaehlen und die Gebuehr nicht
+   unbemerkt aus der Rechnung faellt. */
+function abhebenBlatt() {
+  const g = appData.budget && appData.budget.geld;
+  if (!g) return;
+  const h = heimat();
+  let w = aktWaehrung();
+  const sheet = document.getElementById('sheet');
+  sheet.innerHTML = '';
+  blattKopf(sheet, 'Geld abheben', 'Die Reserve wird weniger, das Bargeld mehr. Eine Abhebung ist keine Ausgabe.');
+  const l1 = document.createElement('div');
+  l1.className = 'sheet-label'; l1.textContent = 'Erhalten';
+  sheet.appendChild(l1);
+  const zeile = document.createElement('div');
+  zeile.className = 'bar-zeile';
+  const betrag = document.createElement('input');
+  betrag.type = 'text'; betrag.inputMode = 'decimal'; betrag.className = 'input-field'; betrag.id = 'abBetrag'; betrag.placeholder = 'Betrag';
+  const wahl = document.createElement('select');
+  wahl.className = 'input-field'; wahl.id = 'abWaehrung'; wahl.setAttribute('aria-label', 'Währung');
+  const codes = Kern.CODES.indexOf(w) === -1 ? [w].concat(Kern.CODES) : Kern.CODES;
+  wahl.innerHTML = codes.map(c => '<option value="' + esc(c) + '">' + esc(c) + '</option>').join('');
+  wahl.value = w;
+  zeile.appendChild(betrag); zeile.appendChild(wahl);
+  sheet.appendChild(zeile);
+  const l2 = document.createElement('div');
+  l2.className = 'sheet-label'; l2.textContent = 'Vom Konto abgebucht in ' + h + ', mit Gebühr';
+  sheet.appendChild(l2);
+  const chf = document.createElement('input');
+  chf.type = 'text'; chf.inputMode = 'decimal'; chf.className = 'input-field'; chf.id = 'abChf';
+  chf.placeholder = 'leer lassen, dann wird geschätzt';
+  sheet.appendChild(chf);
+  const info = document.createElement('div');
+  info.className = 'badge-label';
+  sheet.appendChild(info);
+  const infoSetzen = () => {
+    const b = zahl(betrag.value), c = zahl(chf.value);
+    if (w === h) { info.textContent = ''; l2.style.display = 'none'; chf.style.display = 'none'; return; }
+    l2.style.display = ''; chf.style.display = '';
+    if (b > 0 && c > 0) info.textContent = 'Echter Kurs mit Gebühr: 1 ' + h + ' = ' + kursZahl(b / c) + ' ' + w + '. Er gilt ab jetzt als eigener Kurs für ' + w + '.';
+    else if (b > 0) { const v = vorschauChf(b, w); info.textContent = v === 'kein Kurs' ? 'Für ' + w + ' ist kein Kurs hinterlegt: den abgebuchten Betrag eintragen.' : 'Geschätzt ≈ ' + v + '. Den Betrag vom Beleg oder Kontoauszug eintragen, dann stimmt die Reserve genau.'; }
+    else info.textContent = 'Den Betrag vom Beleg oder Kontoauszug eintragen, dann stimmt die Reserve genau und die Gebühr ist erfasst.';
+  };
+  infoSetzen();
+  betrag.addEventListener('input', infoSetzen);
+  chf.addEventListener('input', infoSetzen);
+  wahl.addEventListener('change', () => { w = wahl.value; infoSetzen(); });
+
+  const akt = document.createElement('div');
+  akt.className = 'sheet-aktionen';
+  const abbr = document.createElement('button');
+  abbr.className = 'btn btn-secondary'; abbr.type = 'button'; abbr.textContent = 'Abbrechen';
+  abbr.addEventListener('click', sheetSchliessen);
+  const ok = document.createElement('button');
+  ok.className = 'btn'; ok.type = 'button'; ok.id = 'abOk'; ok.textContent = 'Abheben';
+  const sichern = () => {
+    const b = zahl(betrag.value);
+    if (!(b > 0)) { betrag.focus(); return; }
+    let c = w === h ? b : zahl(chf.value), art = 'bezahlt';
+    if (!(c > 0)) {
+      const k = aktKurs(w);
+      if (!k) { chf.focus(); return; }
+      c = Kern.chfSchaetzen(b, k.kurs); art = 'geschaetzt';
+    }
+    const bew = { id: Kern.neueId('g'), art: 'abhebung', ts: Date.now(), betrag: b, waehrung: w, chf: Math.round(c * 100) / 100, chfArt: art };
+    const vorher = (g.bewegungen || []).slice();
+    g.bewegungen = vorher.concat([bew]);
+    if (!datenSpeichern()) { g.bewegungen = vorher; return; }
+    if (art === 'bezahlt' && w !== h) {
+      kurse.eigen[w] = { kurs: Math.round(b / c * 10000) / 10000, ts: Date.now() };
+      kurseSpeichern();
+    }
+    sheetSchliessen();
+    finanzenNeuZeichnen();
+    meldung('Abgehoben: ' + betragText(b, w));
+  };
+  ok.addEventListener('click', sichern);
+  [betrag, chf].forEach(f => f.addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); sichern(); } }));
+  akt.appendChild(abbr); akt.appendChild(ok);
+  sheet.appendChild(akt);
+  blattAuf(sheet);
+  setTimeout(() => betrag.focus(), 240);
+}
+
+/* Kassensturz: gezaehltes Bargeld eintragen. Fehlt Geld, wird die
+   Differenz als Barausgabe "Unerfasst" gebucht, damit sie im Bezahlt
+   steht und die Summe aufgeht. Ist mehr da, wird das Bargeld ohne
+   Ausgabe korrigiert. */
+function kassensturzBlatt() {
+  const g = appData.budget && appData.budget.geld;
+  const gs = geldStandJetzt();
+  if (!g || !gs) return;
+  const h = heimat();
+  const sheet = document.getElementById('sheet');
+  sheet.innerHTML = '';
+  blattKopf(sheet, 'Kassensturz', 'Bargeld zählen und eintragen. Fehlt etwas, wird es als Ausgabe «Unerfasst» gebucht.');
+  const waehrungen = gs.bar.map(b => b.waehrung);
+  if (waehrungen.indexOf(aktWaehrung()) === -1) waehrungen.unshift(aktWaehrung());
+  const felder = waehrungen.map(w => {
+    const ist = (gs.bar.find(b => b.waehrung === w) || { betrag: 0 }).betrag;
+    const l = document.createElement('div');
+    l.className = 'sheet-label'; l.textContent = 'Gezählt in ' + w + ', laut App ' + betragText(ist, w);
+    sheet.appendChild(l);
+    const f = document.createElement('input');
+    f.type = 'text'; f.inputMode = 'decimal'; f.className = 'input-field'; f.id = 'ks-' + w;
+    f.value = String(Math.max(0, ist)); f.placeholder = '0';
+    sheet.appendChild(f);
+    return { w: w, ist: ist, f: f };
+  });
+  const akt = document.createElement('div');
+  akt.className = 'sheet-aktionen';
+  const abbr = document.createElement('button');
+  abbr.className = 'btn btn-secondary'; abbr.type = 'button'; abbr.textContent = 'Abbrechen';
+  abbr.addEventListener('click', sheetSchliessen);
+  const ok = document.createElement('button');
+  ok.className = 'btn'; ok.type = 'button'; ok.id = 'ksOk'; ok.textContent = 'Übernehmen';
+  ok.addEventListener('click', () => {
+    const neueAusgaben = [], neueBew = [];
+    for (const x of felder) {
+      if (!String(x.f.value).trim()) continue;
+      const diff = Math.round((x.ist - zahl(x.f.value)) * 100) / 100;
+      if (diff > 0) {
+        const e = Kern.ausgabeNeu({ betrag: diff, waehrung: x.w, kategorie: 'Unerfasst', notiz: 'Kassensturz', zahlart: 'bar', land: aktLand(), ort: heuteOrt() }, kurse, h);
+        if (!e) { ohneKursMelden(x.w); return; }
+        neueAusgaben.push(e);
+      } else if (diff < 0) {
+        neueBew.push({ id: Kern.neueId('g'), art: 'korrektur', ts: Date.now(), betrag: -diff, waehrung: x.w });
+      }
+    }
+    const vorherA = ausgaben.length, vorherB = (g.bewegungen || []).slice();
+    neueAusgaben.forEach(e => ausgaben.push(e));
+    if (neueAusgaben.length && !ausgabenSpeichern()) { ausgaben.length = vorherA; return; }
+    if (neueBew.length) {
+      g.bewegungen = vorherB.concat(neueBew);
+      if (!datenSpeichern()) { g.bewegungen = vorherB; return; }
+    }
+    sheetSchliessen();
+    ausgabenNeuZeichnen();
+    meldung(neueAusgaben.length || neueBew.length ? 'Bargeld angepasst' : 'Bargeld stimmt');
+  });
+  akt.appendChild(abbr); akt.appendChild(ok);
+  sheet.appendChild(akt);
+  blattAuf(sheet);
 }
 
 function renderBudget() {
@@ -8063,9 +8406,11 @@ function renderBudget() {
     '<div class="zahl-kachel" id="zkBudget"><div class="zahl-wort">Budget</div><div class="zahl-wert">' + (ab.budget ? geld(ab.budget) : '–') + '</div><div class="zahl-sub" id="zkBudgetSub">' + budgetSubText(ab, h) + '</div></div>' +
     '<div class="zahl-kachel"><div class="zahl-wort">' + (ab.budget ? (ab.verbleibend >= 0 ? 'Verbleibend' : 'Über Budget') : 'Gesamtkosten') + '</div><div class="zahl-wert ' + (ab.budget ? (ab.verbleibend >= 0 ? 'plus' : 'minus') : '') + '" id="zwVerbleibend">' +
       geld(ab.budget ? Math.abs(ab.verbleibend) : ab.gesamt) + '</div><div class="zahl-sub" id="zwVerbleibendSub">' + verbleibendSubText(ab, h) + '</div></div>' +
+    geldKacheln(h) +
     '<div class="zahl-kachel zahl-breit"><div class="zahl-wort">Bezahlt</div><div class="zahl-wert" id="zwBezahlt">' + geld(ab.tatsaechlich) + '</div><div class="zahl-sub">Buchungen ' + geld(ab.bezahltBuchungen) + ' · unterwegs ' + geld(ab.unterwegs) + '</div></div>';
   box.appendChild(raster);
   raster.querySelector('#zkBudget').addEventListener('click', budgetBlatt);
+  geldTeilZeichnen(box, raster, h);
 
   if (ab.budget > 0) {
     const anteil = Math.min(100, Math.round(ab.gesamt / ab.budget * 100));
@@ -8198,10 +8543,14 @@ function auswertungKarteZeichnen() {
 function budgetBlatt() {
   const sheet = document.getElementById('sheet');
   sheet.innerHTML = '';
+  const h = heimat();
   const k = budgetKonto();
-  blattKopf(sheet, 'Reisebudget', 'Aus dem Kontostand rechnen lassen oder einen Gesamtbetrag in ' + heimat() + ' setzen.');
+  const gs = geldStandJetzt();
+  blattKopf(sheet, 'Reisebudget', 'Bargeld und Reserve eintragen oder einen Gesamtbetrag in ' + h + ' setzen.');
 
-  /* Weg 1: Kontostand. Die App rechnet das bis jetzt Bezahlte dazu. */
+  /* Weg 1: Bargeld und Reserve (Entscheid 38). Vorbelegt mit dem
+     Stand, den die App jetzt rechnet: wer nur speichert, aendert
+     nichts. Speichern setzt einen neuen Startstand. */
   const feldMit = (label, id, wert, platzhalter) => {
     const l = document.createElement('div');
     l.className = 'sheet-label';
@@ -8213,39 +8562,83 @@ function budgetBlatt() {
     sheet.appendChild(f);
     return f;
   };
-  const verf = feldMit('Reisekonto, jetzt verfügbar', 'kontoVerfuegbar', k ? String(k.verfuegbar) : '', 'Kontostand in ' + heimat());
-  const res = feldMit('Reserve', 'kontoReserve', k && k.reserve ? String(k.reserve) : '', 'sonst leer lassen');
+  const resWert = gs ? gs.reserve : (k ? Kern.budgetAusKonto(k.verfuegbar, k.reserve, 0) : null);
+  const res = feldMit('Reserve auf dem Konto, in ' + h, 'geldReserve', resWert !== null ? String(resWert) : '', 'Kontostand in ' + h);
+  const barLabel = document.createElement('div');
+  barLabel.className = 'sheet-label';
+  barLabel.textContent = 'Bargeld im Portemonnaie';
+  sheet.appendChild(barLabel);
+  const barBox = document.createElement('div');
+  barBox.id = 'geldBar';
+  sheet.appendChild(barBox);
+  const barZeile = (w, betrag) => {
+    const z = document.createElement('div');
+    z.className = 'bar-zeile';
+    const f = document.createElement('input');
+    f.type = 'text'; f.inputMode = 'decimal'; f.className = 'input-field geld-bar-betrag';
+    f.value = betrag ? String(betrag) : ''; f.placeholder = '0';
+    const sel = document.createElement('select');
+    sel.className = 'input-field geld-bar-waehrung'; sel.setAttribute('aria-label', 'Währung');
+    const codes = Kern.CODES.indexOf(w) === -1 ? [w].concat(Kern.CODES) : Kern.CODES;
+    sel.innerHTML = codes.map(c => '<option value="' + esc(c) + '">' + esc(c) + '</option>').join('');
+    sel.value = w;
+    z.appendChild(f); z.appendChild(sel);
+    barBox.appendChild(z);
+    f.addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); geldSichern(); } });
+  };
+  const vorhanden = gs ? gs.bar.filter(b => b.betrag > 0) : [];
+  if (vorhanden.length) vorhanden.forEach(b => barZeile(b.waehrung, b.betrag));
+  else barZeile(aktWaehrung(), 0);
+  const mehr = document.createElement('button');
+  mehr.className = 'btn btn-secondary btn-inline'; mehr.type = 'button'; mehr.id = 'geldBarMehr';
+  mehr.textContent = 'Weitere Währung';
+  mehr.addEventListener('click', () => barZeile(h, 0));
+  sheet.appendChild(mehr);
   const erkl = document.createElement('div');
   erkl.className = 'badge-label';
-  erkl.textContent = 'Zuerst die Ausgaben erfassen, die schon vom Konto weg sind, dann den Kontostand eintragen. ' +
-    'Was noch abgebucht wird, etwa Hotels, als Buchung mit Preis und Zahlung «offen» erfassen. ' +
-    'Beim Abbuchen auf «bezahlt» setzen, der Kontostand muss dafür nicht neu eingetragen werden.';
+  erkl.textContent = 'Was schon bezahlt ist, rechnet die App dazu. Danach gilt: Barausgaben senken das Bargeld, ' +
+    'Kartenausgaben und neu bezahlte Buchungen senken die Reserve, «Geld abheben» schiebt von der Reserve ins Bargeld. ' +
+    'Ausgaben von vor dem Speichern ändern den Stand nicht.';
   sheet.appendChild(erkl);
   const akt1 = document.createElement('div');
   akt1.className = 'sheet-aktionen';
   const ok1 = document.createElement('button');
-  ok1.className = 'btn'; ok1.type = 'button'; ok1.id = 'kontoSpeichern'; ok1.textContent = 'Aus Kontostand rechnen';
-  const kontoSichern = () => {
-    if (!String(verf.value).trim()) { verf.focus(); return; }
-    const vorher = appData.budget;
-    const v = zahl(verf.value), r = zahl(res.value);
-    const basis = abrechnungJetzt().tatsaechlich;
-    appData.budget = Object.assign({}, appData.budget || {}, {
-      gesamt_chf: Kern.budgetAusKonto(v, r, basis),
-      konto: { verfuegbar: v, reserve: r, basis: basis, stand: heuteLokal() }
+  ok1.className = 'btn'; ok1.type = 'button'; ok1.id = 'geldSpeichern'; ok1.textContent = 'Bargeld und Reserve speichern';
+  function geldSichern() {
+    if (!String(res.value).trim()) { res.focus(); return; }
+    const bar = {};
+    barBox.querySelectorAll('.bar-zeile').forEach(z => {
+      const n = zahl(z.querySelector('.geld-bar-betrag').value);
+      const w = z.querySelector('.geld-bar-waehrung').value;
+      if (n > 0) bar[w] = Math.round(((bar[w] || 0) + n) * 100) / 100;
     });
+    let barChf = 0;
+    for (const w of Object.keys(bar)) {
+      const kk = aktKurs(w);
+      if (!kk) { ohneKursMelden(w); return; }
+      barChf += bar[w] / kk.kurs;
+    }
+    const ab = abrechnungJetzt();
+    const r = zahl(res.value);
+    const vorher = appData.budget;
+    const neu = Object.assign({}, appData.budget || {}, {
+      gesamt_chf: Kern.budgetAusKonto(r, Math.round(barChf * 100) / 100, ab.tatsaechlich),
+      geld: { reserve: r, bar: bar, stand: Date.now(), basis: ab.tatsaechlich, basisBuchungen: ab.bezahltBuchungen, bewegungen: [] }
+    });
+    delete neu.konto;
+    appData.budget = neu;
     if (!datenSpeichern()) { appData.budget = vorher; return; }
     sheetSchliessen();
     budgetZeilen();
-  };
-  ok1.addEventListener('click', kontoSichern);
-  [verf, res].forEach(f => f.addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); kontoSichern(); } }));
+  }
+  ok1.addEventListener('click', geldSichern);
+  res.addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); geldSichern(); } });
   akt1.appendChild(ok1);
   sheet.appendChild(akt1);
 
   /* Weg 2: Gesamtbetrag von Hand, wie bisher. Hebt den Kontostand auf. */
   const feld = feldMit('Oder Gesamtbudget, Flüge und Unterkünfte eingeschlossen', 'budgetFeld',
-    (!k && appData.budget && appData.budget.gesamt_chf) ? String(appData.budget.gesamt_chf) : '', 'z.B. 6500');
+    (!k && !gs && appData.budget && appData.budget.gesamt_chf) ? String(appData.budget.gesamt_chf) : '', 'z.B. 6500');
   const akt = document.createElement('div');
   akt.className = 'sheet-aktionen';
   const ok = document.createElement('button');
@@ -8254,6 +8647,7 @@ function budgetBlatt() {
     const vorher = appData.budget;
     const neu = Object.assign({}, appData.budget || {}, { gesamt_chf: zahl(feld.value) });
     delete neu.konto;
+    delete neu.geld;
     appData.budget = neu;
     if (!datenSpeichern()) { appData.budget = vorher; return; }
     sheetSchliessen();
@@ -8264,7 +8658,7 @@ function budgetBlatt() {
   akt.appendChild(ok);
   sheet.appendChild(akt);
   blattAuf(sheet);
-  setTimeout(() => verf.focus(), 240);
+  setTimeout(() => res.focus(), 240);
 }
 
 function kategorienBlatt() {
@@ -8714,6 +9108,8 @@ if ('serviceWorker' in navigator) {
 
 /* ---------- Start ---------- */
 einstLaden();
+kategorienNachtragen();
+zahlartZeichnen();
 kurseLaden();
 /* renderCatGrid() und ausgabenNeuZeichnen() laufen beim gespeicherten
    Stand bereits in loadUIFromAppData (ueber finanzenNeuZeichnen). Nur der
