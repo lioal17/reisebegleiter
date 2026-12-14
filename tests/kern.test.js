@@ -224,6 +224,26 @@ gleich('Zuordnen: Eintrag aus der Reisedatei, Nummer und Code im Infotext', [
   K.belegZuordnen(K.erkennen('Booking reference: DEMO02'), 'Booking reference: DEMO02', zuDatei).vorschlag.id], ['t-flug', 't-flug2']);
 gleich('Flugnummer für den Reiseplan', [K.flugNummer({ typ: 'Flug', detail: 'ZB 202 Bangkok → Chiang Mai' }), K.flugNummer({ typId: 'flug', nummer: 'ZB 902', detail: 'ZB 902 · BKK → HKT' }), K.flugNummer({ typ: 'Flug + Boot', detail: 'ZB 118 nach Krabi, dann Boot' }), K.flugNummer({ typ: 'Boot', detail: 'ZB 1 Fähre' }), K.flugNummer({ typ: 'Flug', detail: 'Abflug am Morgen' })], ['ZB 202', 'ZB 902', 'ZB 118', '', '']);
 gleich('Budget aus Kontostand', [K.budgetAusKonto(1000, 500, 993.35), K.budgetAusKonto('1000', '', 0), K.budgetAusKonto(0.1, 0.2, 0)], [2493.35, 1000, 0.3]);
+/* Geldstand: Bargeld, Reserve, Abhebung, Bar und Karte. Erfunden. */
+(function () {
+  const kurse = { eigen: { THB: { kurs: 40 } } };
+  const daten = { reise: { heimatWaehrung: 'CHF' }, buchungen: [{ typ: 'unterkunft', titel: 'Demo', preis: 200, waehrung: 'CHF', zahlung: 'bezahlt' }],
+    budget: { geld: { reserve: 1000, bar: { THB: 4000 }, stand: 1000, basisBuchungen: 0, bewegungen: [
+      { id: 'g1', art: 'abhebung', ts: 2000, betrag: 6000, waehrung: 'THB', chf: 150 },
+      { id: 'g0', art: 'abhebung', ts: 500, betrag: 9999, waehrung: 'THB', chf: 999 },
+      { id: 'g2', art: 'korrektur', ts: 3000, betrag: 100, waehrung: 'THB' }] } } };
+  const aus = [
+    { ts: 900, betrag: 800, waehrung: 'THB', chf: 20, zahlart: 'bar' },
+    { ts: 2100, betrag: 600, waehrung: 'THB', chf: 15, zahlart: 'bar' },
+    { ts: 2200, betrag: 300, waehrung: 'THB', chf: 7.5, zahlart: 'karte' },
+    { ts: 2300, betrag: 10, waehrung: 'CHF', chf: 10 }];
+  const g = K.geldStand(daten, aus, kurse);
+  gleich('Geld: Bargeld nach Abhebung, Bar, Korrektur, vor dem Start zählt nicht', g.bar.map(b => [b.waehrung, b.betrag, b.chf]), [['THB', 9500, 237.5], ['CHF', -10, -10]]);
+  gleich('Geld: Reserve minus Abhebung, Karte und seither bezahlte Buchung', [g.reserve, g.abgehoben, g.karte, g.buchungenSeither], [642.5, 150, 7.5, 200]);
+  gleich('Geld: ohne Startstand kein Geldstand', K.geldStand({ budget: { gesamt_chf: 5 } }, [], kurse), null);
+  gleich('Geld: neue Ausgabe merkt sich Bar oder Karte', [K.ausgabeNeu({ betrag: 1, waehrung: 'CHF' }, kurse, 'CHF').zahlart, K.ausgabeNeu({ betrag: 1, waehrung: 'CHF', zahlart: 'karte' }, kurse, 'CHF').zahlart], ['bar', 'karte']);
+  gleich('Kategorie Massage als Kachel', K.KATEGORIEN.filter(k => k.schnell).map(k => k.name), ['Essen', 'Transport', 'Konsum', 'Aktivitäten', 'Roller', 'Massage', 'Sonstiges']);
+})();
 gleich('Zuordnen: Kacheln', [K.kachelVon('Einreise & Visa'), K.kachelVon('Reisepass'), K.kachelVon('Boote & Fähren'), K.kachelVon('Hotels'), K.kachelVon('xyz')], ['visa', 'pass', 'boot', 'hotel', 'rest']);
 const zPlan = { reise: { zeitzone: 'Asia/Tokyo' }, buchungen: [
   { typ: 'flug', datum: '2026-12-20', bisDatum: '2026-12-21', bisZeit: '06:10', nachTz: 'Asia/Bangkok' },
